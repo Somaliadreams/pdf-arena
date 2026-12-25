@@ -181,6 +181,12 @@ typedef struct Dispositivo {
                        double opacidad, double grosor_u, int extremo, int union_,
                        double inglete, const double *guion_u, int n_guion,
                        double fase_u, Matriz ctm, const Clip *clip);
+    // Opcional: trazo con patrón de sombreado (/Pattern CS /P scn|SCN).
+    void (*trazar_patron)(void *ctx, const RutaContenido *ruta,
+                          const PatronRelleno *patron, double opacidad,
+                          double grosor_u, int extremo, int union_,
+                          double inglete, const double *guion_u, int n_guion,
+                          double fase_u, Matriz ctm, const Clip *clip);
 } Dispositivo;
 
 // ------------------------------------------------------------------ límites

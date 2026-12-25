@@ -891,6 +891,11 @@ typedef struct {
     Color color_base_r;  // color base de un patrón no coloreado
     int hay_patron_r;
     int sin_color_r;
+    // Patrón de trazo vigente (SCN con espacio /Pattern), ya resuelto.
+    const PdfObj *patron_t;
+    Color color_base_t;
+    int hay_patron_t;
+    int sin_color_t;
     double grosor, inglete, fase;
     double guion[16];
     int n_guion;
@@ -1754,6 +1759,18 @@ static void camino_rect(Interprete *it, double x, double y, double w, double h) 
 // Se define tras abre_grupo_objeto(); pinta(), mostrar(), imagen() y sombreado() lo usan.
 static int abre_grupo_objeto(Interprete *it, double alfa);
 
+static PatronRelleno patron_trazo_actual(Interprete *it) {
+    const Estado *e = &it->estado;
+    PatronRelleno pr;
+    pr.objeto = e->patron_t;
+    Matriz ctm_pat = it->n_marcos > 0 ? it->marcos[it->n_marcos - 1].ctm_patron
+                                      : matriz_identidad();
+    pr.matriz = matriz_mul(matriz_de(dget(it, e->patron_t, "Matrix")), ctm_pat);
+    pr.color_base = e->color_base_t;
+    pr.sin_color = e->sin_color_t;
+    return pr;
+}
+
 static PatronRelleno patron_relleno_actual(Interprete *it) {
     const Estado *e = &it->estado;
     PatronRelleno pr;
@@ -1817,7 +1834,13 @@ static void pinta(Interprete *it, int rellena, int traza, int cierra, int regla)
         } else if (rellena && it->disp->rellenar)
             it->disp->rellenar(it->ctx, &it->camino, regla, e->relleno, e->opacidad_r,
                                &clip);
-        if (traza && it->disp->trazar) {
+        if (traza && e->hay_patron_t && e->patron_t && it->disp->trazar_patron) {
+            PatronRelleno pr = patron_trazo_actual(it);
+            it->disp->trazar_patron(it->ctx, &it->camino, &pr, e->opacidad_t,
+                                    e->grosor, e->extremo, e->union_, e->inglete,
+                                    e->n_guion ? e->guion : NULL, e->n_guion,
+                                    e->fase, e->ctm, &clip);
+        } else if (traza && it->disp->trazar) {
             double n1 = hypot(e->ctm.a, e->ctm.b);
             double n2 = hypot(e->ctm.c, e->ctm.d);
             int deforme = (n1 > 0.0 && n2 > 0.0) &&
@@ -2689,7 +2712,10 @@ static void op_cs(Interprete *it, int trazo) {
     analiza_espacio_valor(it, valor_op(it, 1), &esp, 0);
     if (trazo) {
         it->estado.esp_trazo = esp;
-        if (!esp.patron) it->estado.trazo = color_inicial_espacio(&esp);
+        if (!esp.patron) {
+            it->estado.trazo = color_inicial_espacio(&esp);
+            it->estado.hay_patron_t = 0;
+        }
     } else {
         it->estado.esp_relleno = esp;
         if (!esp.patron) {
@@ -2712,25 +2738,32 @@ static void op_color(Interprete *it, int trazo) {
             it->n_pila = 0;
             return;
         }
-        if (!trazo) {
-            const Valor *v = valor_op(it, 1);
-            e->patron_r = v && v->tipo == V_NOMBRE
-                              ? recurso(it, "Pattern", (const char *)v->u.texto.p)
-                              : NULL;
+        const Valor *v = valor_op(it, 1);
+        const PdfObj *po = v && v->tipo == V_NOMBRE
+                               ? recurso(it, "Pattern", (const char *)v->u.texto.p)
+                               : NULL;
+        Color cbase = (Color){0, 0, 0, 1};
+        if (nb > 0) {
+            double comp[4] = {0, 0, 0, 0};
+            for (int i = 0; i < nb && i < 4; i++) comp[i] = num_op(it, nb + 1 - i);
+            Espacio base;
+            memset(&base, 0, sizeof base);
+            base.tipo = esp->tipo_base;
+            base.componentes = esp->comp_base;
+            base.paleta = esp->paleta;
+            base.n_paleta = esp->n_paleta;
+            base.hival = esp->hival;
+            cbase = color_de(&base, comp, nb);
+        }
+        if (trazo) {
+            e->patron_t = po;
+            e->sin_color_t = nb > 0;
+            e->color_base_t = cbase;
+            e->hay_patron_t = 1;
+        } else {
+            e->patron_r = po;
             e->sin_color_r = nb > 0;
-            e->color_base_r = (Color){0, 0, 0, 1};
-            if (nb > 0) {
-                double comp[4] = {0, 0, 0, 0};
-                for (int i = 0; i < nb && i < 4; i++) comp[i] = num_op(it, nb + 1 - i);
-                Espacio base;
-                memset(&base, 0, sizeof base);
-                base.tipo = esp->tipo_base;
-                base.componentes = esp->comp_base;
-                base.paleta = esp->paleta;
-                base.n_paleta = esp->n_paleta;
-                base.hival = esp->hival;
-                e->color_base_r = color_de(&base, comp, nb);
-            }
+            e->color_base_r = cbase;
             e->hay_patron_r = 1;
         }
         it->n_pila -= nb + 1;
@@ -2748,8 +2781,10 @@ static void op_color(Interprete *it, int trazo) {
     double comp[16] = {0};
     for (int i = 0; i < nc && i < 16; i++) comp[i] = num_op(it, nc - i);
     Color c = color_de(esp, comp, nc);
-    if (trazo) e->trazo = c;
-    else {
+    if (trazo) {
+        e->trazo = c;
+        e->hay_patron_t = 0;
+    } else {
         e->relleno = c;
         e->hay_patron_r = 0;
     }
@@ -3035,6 +3070,9 @@ static int form_autocontenido(const uint8_t *datos, size_t n) {
     uint8_t pila[16];
     int sp = 0;
     uint8_t flags = 0;
+    uint8_t cs_dev = 0;
+    uint8_t pila_cs[16];
+    int ultimo_es_cs_dev = 0;
     int hay_pintado = 0;
     size_t i = 0;
     while (i < n) {
@@ -3085,16 +3123,23 @@ static int form_autocontenido(const uint8_t *datos, size_t n) {
             continue;
         }
         if (c == '/') {
-            i++;
+            size_t ini_n = ++i;
             while (i < n && !ES_SEP[datos[i]]) i++;
+            size_t ln = i - ini_n;
+            const uint8_t *nm = datos + ini_n;
+            ultimo_es_cs_dev = (ln == 10 && memcmp(nm, "DeviceGray", 10) == 0) ||
+                               (ln == 9 && memcmp(nm, "DeviceRGB", 9) == 0) ||
+                               (ln == 10 && memcmp(nm, "DeviceCMYK", 10) == 0);
             continue;
         }
         if (c == '[' || c == ']') {
+            ultimo_es_cs_dev = 0;
             i++;
             continue;
         }
         if (es_delimitador(c)) return 0;
         if ((c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.') {
+            ultimo_es_cs_dev = 0;
             while (i < n && !ES_SEP[datos[i]]) i++;
             continue;
         }
@@ -3106,11 +3151,17 @@ static int form_autocontenido(const uint8_t *datos, size_t n) {
             switch (op[0]) {
             case 'q':
                 if (sp >= 16) return 0;
-                pila[sp++] = flags;
+                pila[sp] = flags;
+                pila_cs[sp] = cs_dev;
+                sp++;
+                ultimo_es_cs_dev = 0;
                 break;
             case 'Q':
                 if (sp <= 0) return 0;
-                flags = pila[--sp];
+                sp--;
+                flags = pila[sp];
+                cs_dev = pila_cs[sp];
+                ultimo_es_cs_dev = 0;
                 break;
             case 'g':
             case 'k': flags |= F_CR; break;
@@ -3151,18 +3202,32 @@ static int form_autocontenido(const uint8_t *datos, size_t n) {
             } else if ((op[0] == 'B' || op[0] == 'b') && op[1] == '*') {
                 if (!(flags & F_CR) || (flags & F_STROKE) != F_STROKE) return 0;
                 hay_pintado = 1;
+            } else if (op[0] == 'c' && op[1] == 's') {
+                if (!ultimo_es_cs_dev) return 0;
+                cs_dev = 1;
+                ultimo_es_cs_dev = 0;
+            } else if (op[0] == 's' && op[1] == 'c') {
+                if (!cs_dev) return 0;
+                flags |= F_CR;
+                ultimo_es_cs_dev = 0;
             } else if ((op[0] == 'r' && op[1] == 'e') ||
                        (op[0] == 'c' && op[1] == 'm') ||
                        (op[0] == 'W' && op[1] == '*') ||
                        (op[0] == 'r' && op[1] == 'i') ||
                        (op[0] == 'B' && op[1] == 'X') ||
                        (op[0] == 'E' && op[1] == 'X')) {
+                ultimo_es_cs_dev = 0;
                 continue;
             } else {
                 return 0;
             }
+        } else if (len == 3 && op[0] == 's' && op[1] == 'c' && op[2] == 'n') {
+            if (!cs_dev) return 0;
+            flags |= F_CR;
+            ultimo_es_cs_dev = 0;
         } else if ((len == 4 && (memcmp(op, "true", 4) == 0 || memcmp(op, "null", 4) == 0)) ||
                    (len == 5 && memcmp(op, "false", 5) == 0)) {
+            ultimo_es_cs_dev = 0;
             continue;
         } else {
             return 0;
@@ -3611,9 +3676,15 @@ static void op_q(Interprete *it) {
 }
 
 static void op_Q(Interprete *it) {
-    // Suelo: el estado que guardó el Form al entrar. Un Q de más no puede
-    // sacar del estado del Form que lo contiene.
-    int suelo = it->n_marcos > 0 ? it->marcos[it->n_marcos - 1].n_estado_base : 0;
+    // Suelo: dentro de un Form XObject (cierra_q), hacer_xobject ya apiló el
+    // estado del llamador en n_estado_base y aplicó /Matrix y /BBox en
+    // it->estado; un Q desequilibrado dentro del Form no puede deshacer ese
+    // marco (ISO 32000-1 §8.10.1). cierra_marco restaura n_estado_base al salir.
+    int suelo = 0;
+    if (it->n_marcos > 0) {
+        const Marco *m = &it->marcos[it->n_marcos - 1];
+        suelo = m->cierra_q ? m->n_estado_base + 1 : m->n_estado_base;
+    }
     if (it->n_estado > suelo) {
         it->n_estado--;
         it->estado = it->pila_estado[it->n_estado];
@@ -3711,6 +3782,7 @@ static void ejecuta(Interprete *it, const Token *t) {
     case CLAVE1('G'):
         if (it->n_pila >= 1) {
             e->trazo = color_gris(num_op(it, 1));
+            e->hay_patron_t = 0;
             it->n_pila--;
         }
         break;
@@ -3724,6 +3796,7 @@ static void ejecuta(Interprete *it, const Token *t) {
     case CLAVE2('R', 'G'):
         if (it->n_pila >= 3) {
             e->trazo = color_de_rgb(num_op(it, 3), num_op(it, 2), num_op(it, 1));
+            e->hay_patron_t = 0;
             it->n_pila -= 3;
         }
         break;
@@ -3739,6 +3812,7 @@ static void ejecuta(Interprete *it, const Token *t) {
         if (it->n_pila >= 4) {
             e->trazo = color_de_cmyk(num_op(it, 4), num_op(it, 3), num_op(it, 2),
                                   num_op(it, 1));
+            e->hay_patron_t = 0;
             it->n_pila -= 4;
         }
         break;
@@ -4461,6 +4535,7 @@ static void bucle_rapido(Interprete *it, int idx_marco) {
                     if (trazo) {
                         e->esp_trazo = esp;
                         e->trazo = (Color){0, 0, 0, 1};
+                        e->hay_patron_t = 0;
                     } else {
                         e->esp_relleno = esp;
                         e->relleno = (Color){0, 0, 0, 1};
@@ -4762,8 +4837,12 @@ static void bucle_rapido(Interprete *it, int idx_marco) {
                 }
                 break;
             case 'G':
-                if (nn == 1) e->trazo = color_gris(nums[0]);
-                else hecho = 0;
+                if (nn == 1) {
+                    e->trazo = color_gris(nums[0]);
+                    e->hay_patron_t = 0;
+                } else {
+                    hecho = 0;
+                }
                 break;
             case 'f':
             case 'F':
@@ -4818,8 +4897,12 @@ static void bucle_rapido(Interprete *it, int idx_marco) {
                     hecho = 0;
                 }
             } else if (clave == CLAVE2('R', 'G')) {
-                if (nn == 3) e->trazo = color_de_rgb(nums[0], nums[1], nums[2]);
-                else hecho = 0;
+                if (nn == 3) {
+                    e->trazo = color_de_rgb(nums[0], nums[1], nums[2]);
+                    e->hay_patron_t = 0;
+                } else {
+                    hecho = 0;
+                }
             } else if (clave == CLAVE2('T', 'm')) {
                 if (nn == 6)
                     e->tm = e->tlm = (Matriz){nums[0], nums[1], nums[2],
@@ -4851,10 +4934,12 @@ static void bucle_rapido(Interprete *it, int idx_marco) {
                 }
             } else if (clave == CLAVE2('S', 'C')) {
                 if (nn == 3 && !e->esp_trazo.patron && !e->esp_trazo.cs &&
-                    e->esp_trazo.tipo == ESP_RGB && e->esp_trazo.componentes == 3)
+                    e->esp_trazo.tipo == ESP_RGB && e->esp_trazo.componentes == 3) {
                     e->trazo = color_de_rgb(nums[0], nums[1], nums[2]);
-                else
+                    e->hay_patron_t = 0;
+                } else {
                     hecho = 0;
+                }
             } else {
                 hecho = 0;
             }
@@ -4870,10 +4955,12 @@ static void bucle_rapido(Interprete *it, int idx_marco) {
                 }
             } else if (clave == CLAVE3('S', 'C', 'N')) {
                 if (nn == 3 && !e->esp_trazo.patron && !e->esp_trazo.cs &&
-                    e->esp_trazo.tipo == ESP_RGB && e->esp_trazo.componentes == 3)
+                    e->esp_trazo.tipo == ESP_RGB && e->esp_trazo.componentes == 3) {
                     e->trazo = color_de_rgb(nums[0], nums[1], nums[2]);
-                else
+                    e->hay_patron_t = 0;
+                } else {
                     hecho = 0;
+                }
             } else {
                 hecho = 0;
             }
@@ -6614,6 +6701,7 @@ static void reproduce(Interprete *it, const Bloque *b) {
         case CR_COLOR_T:
             e->trazo = c->n_v == 1 ? color_gris(c->v[0])
                                    : color_de_rgb(c->v[0], c->v[1], c->v[2]);
+            e->hay_patron_t = 0;
             memset(&e->esp_trazo, 0, sizeof e->esp_trazo);
             e->esp_trazo.tipo = c->n_v == 1 ? ESP_GRIS : ESP_RGB;
             e->esp_trazo.componentes = c->n_v == 1 ? 1 : 3;
@@ -6630,6 +6718,7 @@ static void reproduce(Interprete *it, const Bloque *b) {
             e->esp_trazo.tipo = ESP_RGB;
             e->esp_trazo.componentes = 3;
             e->trazo = (Color){0, 0, 0, 1};
+            e->hay_patron_t = 0;
             break;
         case CR_GUION: {
             int nd = (int)c->n_v - 1;

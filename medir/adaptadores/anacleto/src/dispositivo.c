@@ -418,21 +418,38 @@ struct DispositivoAnacleto {
 #ifdef ANACLETO_PRUEBAS
     unsigned long texturas_reutilizadas;  // para comprobar que la caché se usa
 #endif
-    // Acumulador incremental de recortes circulares consecutivos seguidos de
-    // rellenos opacos (4 sub-líneas por fila y suma aditiva premultiplicada:
-    // coste O(W*H) total sin sangrado de alfa ni costura central).
+#define POLY_MAX_VERT 64
+#define POLY_MAX_SPANS 16
+#define POLY_MAX_CROSS 32
+
+    // Acumulador incremental de recortes circulares o poligonales simples
+    // (incluidas estrellas no convexas) seguidos de rellenos opacos:
+    // 4 sub-líneas por fila y suma aditiva premultiplicada.
     int ult_circ_valido;
     double ult_circ_cx, ult_circ_cy, ult_circ_r;
+    int ult_poly_valido;
+    int ult_poly_n;
+    int ult_poly_regla;
+    Punto ult_poly_pts[POLY_MAX_VERT];
     int circ_activo;
+    int circ_es_poly;
     int circ_w, circ_h;
     int circ_lr_cap;
+    int poly_lr_cap;
+    int poly_ws_cap;
     size_t circ_acc_cap;
     int circ_orig_y0, circ_orig_y1;
     int circ_y0, circ_y1;
     uint32_t circ_color;
     size_t circ_n_clips;
     Lienzo *circ_destino;
+    ClipMascara *circ_clip_mask;
     float *circ_l, *circ_r;
+    uint8_t *poly_n;
+    float *poly_x0, *poly_x1;
+    uint8_t *poly_cn;
+    float *poly_cx;
+    int8_t *poly_cd;
     float *circ_acc;
     // Acumulador aditivo de trazos con micro-guiones (periodo < 0.5 px) para
     // franjas paralelas disjuntas del mismo color: elimina la costura Source-Over.
@@ -444,12 +461,14 @@ struct DispositivoAnacleto {
     float *guion_acc;
     size_t guion_acc_cap;
     uint64_t guion_bits[64];  // 4096 franjas disjuntas [-2048, +2047]
-    // Acumulador MSAA 4×4 por máscara de bits para trazos opacos de longitud
-    // cero con remate redondo: calcula la unión exacta sin sobrecoste Source-Over.
+    // Acumulador MSAA 4×4 por máscara de bits para trazos opacos cortos o de
+    // longitud cero con remate redondo y micro-cuadrados rellenos: calcula la
+    // unión exacta sin sobrecoste Source-Over.
     int punto_activo;
     Lienzo *punto_destino;
     uint32_t punto_rgba;
     Rect punto_clip;
+    ClipMascara *punto_clip_mask;
     int punto_w, punto_h, punto_y0, punto_y1;
     uint16_t *punto_mask;
     size_t punto_mask_cap;
@@ -630,6 +649,7 @@ void dispositivo_restaurar(Dispositivo *base) {
     if (!d || d->n_estado <= 1) return;
     circ_flush(d);
     d->ult_circ_valido = 0;
+    d->ult_poly_valido = 0;
     d->n_estado--;
 }
 
@@ -1000,6 +1020,42 @@ static void textura_componer(DispositivoAnacleto *d, const Textura *t, Rect area
     int x = (int)floor(area.x0 - d->origen.x);
     int y = (int)floor(area.y0 - d->origen.y);
     if (w == t->ancho && h == t->alto) {
+        if (modo == TRANS_NORMAL && alfa >= 0.999f &&
+            lienzo_formato(d->destino) == LIENZO_U8) {
+            uint8_t *dst_base = lienzo_datos(d->destino);
+            int dst_paso = lienzo_paso(d->destino);
+            int ry0 = y < 0 ? -y : 0;
+            int ry1 = y + h > destino.alto ? destino.alto - y : h;
+            int rx0 = x < 0 ? -x : 0;
+            int rx1 = x + w > destino.ancho ? destino.ancho - x : w;
+            for (int ry = ry0; ry < ry1; ry++) {
+                const uint32_t *src = (const uint32_t *)(t->datos + (size_t)ry * (size_t)t->ancho * 4u);
+                uint32_t *dst = (uint32_t *)(dst_base + (size_t)(y + ry) * (size_t)dst_paso + (size_t)x * 4u);
+                for (int rx = rx0; rx < rx1; rx++) {
+                    uint32_t s = src[rx];
+                    if (!s) continue;
+                    unsigned sa = s >> 24;
+                    if (sa == 255u) {
+                        dst[rx] = s;
+                    } else if (sa > 0u) {
+                        uint32_t dpx = dst[rx];
+                        unsigned inv = 255u - sa;
+                        unsigned sr = s & 255u, sg = (s >> 8) & 255u, sb = (s >> 16) & 255u;
+                        unsigned dr = dpx & 255u, dg = (dpx >> 8) & 255u, db = (dpx >> 16) & 255u, da = dpx >> 24;
+                        unsigned r = sr + ((dr * inv + 127u) / 255u);
+                        unsigned g = sg + ((dg * inv + 127u) / 255u);
+                        unsigned b = sb + ((db * inv + 127u) / 255u);
+                        unsigned a = sa + ((da * inv + 127u) / 255u);
+                        if (r > 255u) r = 255u;
+                        if (g > 255u) g = 255u;
+                        if (b > 255u) b = 255u;
+                        if (a > 255u) a = 255u;
+                        dst[rx] = r | (g << 8) | (b << 16) | (a << 24);
+                    }
+                }
+            }
+            return;
+        }
         LienzoTrans fuente = {t->ancho, t->alto, (ptrdiff_t)t->ancho * 4, t->datos};
         trans_mezcla(&destino, &fuente, x, y, modo, alfa, NULL);
         return;
@@ -1981,10 +2037,285 @@ static void guion_flush(DispositivoAnacleto *d) {
     d->guion_y1 = -1;
 }
 
+static inline Punto punto_lienzo(Matriz ml, Punto p);
+static int clip_anteriores_rect_alineado(const Clip *clip, Matriz m);
+
+typedef struct {
+    double ymin, ymax, x_lo, dx_dy;
+    int dir;
+} PolyEdge;
+
+static inline int curva_es_recta(Punto prev, Punto c0, Punto c1, Punto p2) {
+    // Una Bézier cúbica con ambos puntos de control sobre el segmento
+    // prev -> p2 (como las degeneradas c/v/y) es geométricamente una recta.
+    double dx = p2.x - prev.x, dy = p2.y - prev.y;
+    double l2 = dx * dx + dy * dy;
+    if (l2 <= 1e-18) {
+        return fabs(c0.x - prev.x) <= 1e-4 && fabs(c0.y - prev.y) <= 1e-4 &&
+               fabs(c1.x - prev.x) <= 1e-4 && fabs(c1.y - prev.y) <= 1e-4;
+    }
+    double tol2 = 1e-6 * l2;
+    if (tol2 < 1e-8) tol2 = 1e-8;
+    double t0 = ((c0.x - prev.x) * dx + (c0.y - prev.y) * dy) / l2;
+    double t1 = ((c1.x - prev.x) * dx + (c1.y - prev.y) * dy) / l2;
+    if (t0 < -1e-4 || t0 > 1.0 + 1e-4 || t1 < -1e-4 || t1 > 1.0 + 1e-4) return 0;
+    double e0x = c0.x - (prev.x + t0 * dx), e0y = c0.y - (prev.y + t0 * dy);
+    double e1x = c1.x - (prev.x + t1 * dx), e1y = c1.y - (prev.y + t1 * dy);
+    return (e0x * e0x + e0y * e0y <= tol2) && (e1x * e1x + e1y * e1y <= tol2);
+}
+
+static int ruta_a_poligono(const RutaContenido *r, Matriz ml, Punto out[POLY_MAX_VERT]) {
+    if (!r || !r->seg || r->n < 3 || r->n > POLY_MAX_VERT + 1) return 0;
+    if (r->seg[0].tipo != SEG_MOVER) return 0;
+    int nv = 0;
+    out[nv++] = punto_lienzo(ml, r->seg[0].p0);
+    if (!isfinite(out[0].x) || !isfinite(out[0].y)) return 0;
+    Punto prev_u = r->seg[0].p0;
+    for (size_t i = 1; i < r->n; i++) {
+        const Segmento *s = &r->seg[i];
+        if (s->tipo == SEG_LINEA) {
+            Punto p = punto_lienzo(ml, s->p0);
+            if (!isfinite(p.x) || !isfinite(p.y)) return 0;
+            prev_u = s->p0;
+            if (p.x == out[nv - 1].x && p.y == out[nv - 1].y) continue;
+            if (nv >= POLY_MAX_VERT) return 0;
+            out[nv++] = p;
+        } else if (s->tipo == SEG_CURVA) {
+            if (!curva_es_recta(prev_u, s->p0, s->p1, s->p2)) return 0;
+            Punto p = punto_lienzo(ml, s->p2);
+            if (!isfinite(p.x) || !isfinite(p.y)) return 0;
+            prev_u = s->p2;
+            if (p.x == out[nv - 1].x && p.y == out[nv - 1].y) continue;
+            if (nv >= POLY_MAX_VERT) return 0;
+            out[nv++] = p;
+        } else if (s->tipo == SEG_CERRAR) {
+            if (i + 1 != r->n) return 0;  // solo un subcamino
+        } else {
+            return 0;  // varios subcaminos
+        }
+    }
+    if (nv >= 2 && out[nv - 1].x == out[0].x && out[nv - 1].y == out[0].y) nv--;
+    return nv >= 3 ? nv : 0;
+}
+
+static int poly_asegurar_buffers(DispositivoAnacleto *d, int lw, int lh, int con_poly) {
+    size_t need_lr = (size_t)lh * 4u;
+    size_t need_px = (size_t)lw * (size_t)lh;
+    if (need_lr > (size_t)INT_MAX || need_lr > SIZE_MAX / sizeof(float) ||
+        need_px > SIZE_MAX / (4u * sizeof(float)))
+        return 0;
+    size_t need_acc = need_px * 4u;
+    if ((size_t)d->circ_lr_cap < need_lr) {
+        float *nl_p = a_realloc(d->circ_l, need_lr * sizeof(float));
+        if (nl_p) d->circ_l = nl_p;
+        float *nr_p = a_realloc(d->circ_r, need_lr * sizeof(float));
+        if (nr_p) d->circ_r = nr_p;
+        if (!nl_p || !nr_p) return 0;
+        d->circ_lr_cap = (int)need_lr;
+    }
+    if (d->circ_acc_cap < need_acc) {
+        float *na = a_calloc(need_acc, sizeof(float));
+        if (!na) return 0;
+        free(d->circ_acc);
+        d->circ_acc = na;
+        d->circ_acc_cap = need_acc;
+    }
+    if (con_poly) {
+        if ((size_t)d->poly_lr_cap < need_lr) {
+            if (need_lr > SIZE_MAX / (POLY_MAX_SPANS * sizeof(float))) return 0;
+            uint8_t *nn = a_realloc(d->poly_n, need_lr);
+            if (nn) d->poly_n = nn;
+            float *nx0 = a_realloc(d->poly_x0, need_lr * POLY_MAX_SPANS * sizeof(float));
+            if (nx0) d->poly_x0 = nx0;
+            float *nx1 = a_realloc(d->poly_x1, need_lr * POLY_MAX_SPANS * sizeof(float));
+            if (nx1) d->poly_x1 = nx1;
+            if (!nn || !nx0 || !nx1) return 0;
+            d->poly_lr_cap = (int)need_lr;
+        }
+        if ((size_t)d->poly_ws_cap < need_lr) {
+            if (need_lr > SIZE_MAX / (POLY_MAX_CROSS * sizeof(float))) return 0;
+            uint8_t *cn = a_realloc(d->poly_cn, need_lr);
+            if (cn) d->poly_cn = cn;
+            float *cx = a_realloc(d->poly_cx, need_lr * POLY_MAX_CROSS * sizeof(float));
+            if (cx) d->poly_cx = cx;
+            int8_t *cd = a_realloc(d->poly_cd, need_lr * POLY_MAX_CROSS);
+            if (cd) d->poly_cd = cd;
+            if (!cn || !cx || !cd) return 0;
+            d->poly_ws_cap = (int)need_lr;
+        }
+    }
+    return 1;
+}
+
+static void poly_promover_de_circ(DispositivoAnacleto *d) {
+    int y0 = d->circ_y0, y1 = d->circ_y1;
+    int s_lo = 0, s_hi = d->circ_h * 4;
+    memset(d->poly_n + s_lo, 0, (size_t)(s_hi - s_lo));
+    for (int y = y0; y <= y1; y++) {
+        int base_idx = y * 4;
+        for (int s = 0; s < 4; s++) {
+            int si = base_idx + s;
+            float wl = d->circ_l[si], wr = d->circ_r[si];
+            if (wr > wl) {
+                d->poly_n[si] = 1;
+                d->poly_x0[(size_t)si * POLY_MAX_SPANS] = wl;
+                d->poly_x1[(size_t)si * POLY_MAX_SPANS] = wr;
+            }
+        }
+    }
+    d->circ_es_poly = 1;
+}
+
+static int poly_cruces_a_tramos(float *cx, int8_t *cd, int cn, int regla,
+                                float lw_f, float nx0[POLY_MAX_SPANS],
+                                float nx1[POLY_MAX_SPANS]) {
+    // Insertion sort by crossing x (cn <= POLY_MAX_CROSS = 32).
+    for (int i = 1; i < cn; i++) {
+        float vx = cx[i];
+        int8_t vd = cd[i];
+        int j = i - 1;
+        while (j >= 0 && cx[j] > vx) {
+            cx[j + 1] = cx[j];
+            cd[j + 1] = cd[j];
+            j--;
+        }
+        cx[j + 1] = vx;
+        cd[j + 1] = vd;
+    }
+    int ns = 0;
+    if (regla == REGLA_PAR) {
+        for (int i = 0; i + 1 < cn && ns < POLY_MAX_SPANS; i += 2) {
+            float a = cx[i] < 0.0f ? 0.0f : (cx[i] > lw_f ? lw_f : cx[i]);
+            float b = cx[i + 1] < 0.0f ? 0.0f : (cx[i + 1] > lw_f ? lw_f : cx[i + 1]);
+            if (b > a) {
+                if (ns > 0 && a <= nx1[ns - 1]) {
+                    if (b > nx1[ns - 1]) nx1[ns - 1] = b;
+                } else {
+                    nx0[ns] = a;
+                    nx1[ns] = b;
+                    ns++;
+                }
+            }
+        }
+    } else {
+        int wind = 0;
+        float ini = 0.0f;
+        for (int i = 0; i < cn && ns < POLY_MAX_SPANS; i++) {
+            int prev = wind;
+            wind += cd[i];
+            if (prev == 0 && wind != 0) {
+                ini = cx[i];
+            } else if (prev != 0 && wind == 0) {
+                float a = ini < 0.0f ? 0.0f : (ini > lw_f ? lw_f : ini);
+                float b = cx[i] < 0.0f ? 0.0f : (cx[i] > lw_f ? lw_f : cx[i]);
+                if (b > a) {
+                    if (ns > 0 && a <= nx1[ns - 1]) {
+                        if (b > nx1[ns - 1]) nx1[ns - 1] = b;
+                    } else {
+                        nx0[ns] = a;
+                        nx1[ns] = b;
+                        ns++;
+                    }
+                }
+            }
+        }
+    }
+    return ns;
+}
+
+static void poly_intersecar_sublinea(float *acc_row, int lw,
+                                     float *ox0, float *ox1, uint8_t *on_p,
+                                     const float *nx0, const float *nx1, int nn,
+                                     float sr, float sg, float sb) {
+    int on = (int)*on_p;
+    if (on == 0) return;
+    if (nn == 0) {
+        for (int i = 0; i < on; i++)
+            if (ox1[i] > ox0[i]) circ_acumular_tramo(acc_row, lw, ox0[i], ox1[i], sr, sg, sb);
+        *on_p = 0;
+        return;
+    }
+    float out0[POLY_MAX_SPANS], out1[POLY_MAX_SPANS];
+    int out_n = 0;
+    int j = 0;
+    for (int i = 0; i < on; i++) {
+        float a = ox0[i], b = ox1[i];
+        float cur = a;
+        while (j < nn && nx1[j] <= cur) j++;
+        while (j < nn && nx0[j] < b) {
+            if (nx0[j] > cur) circ_acumular_tramo(acc_row, lw, cur, nx0[j], sr, sg, sb);
+            float ia = nx0[j] > cur ? nx0[j] : cur;
+            float ib = nx1[j] < b ? nx1[j] : b;
+            if (ib > ia && out_n < POLY_MAX_SPANS) {
+                out0[out_n] = ia;
+                out1[out_n] = ib;
+                out_n++;
+            }
+            cur = ib;
+            if (nx1[j] <= b) j++;
+            else break;
+        }
+        if (b > cur) circ_acumular_tramo(acc_row, lw, cur, b, sr, sg, sb);
+    }
+    *on_p = (uint8_t)out_n;
+    for (int i = 0; i < out_n; i++) {
+        ox0[i] = out0[i];
+        ox1[i] = out1[i];
+    }
+}
+
+static int poly_raster_cruces(DispositivoAnacleto *d, const Punto *pts, int nv,
+                              int s_lo, int s_hi, int solo_activas) {
+    if (s_lo > s_hi) return 1;
+    memset(d->poly_cn + s_lo, 0, (size_t)(s_hi - s_lo + 1));
+    PolyEdge edges[POLY_MAX_VERT];
+    int ne = 0;
+    for (int i = 0; i < nv; i++) {
+        Punto p0 = pts[i], p1 = pts[i + 1 < nv ? i + 1 : 0];
+        double dy = p1.y - p0.y;
+        if (fabs(dy) < 1e-12) continue;
+        PolyEdge e;
+        if (dy > 0.0) {
+            e.ymin = p0.y; e.ymax = p1.y; e.x_lo = p0.x;
+            e.dx_dy = (p1.x - p0.x) / dy; e.dir = 1;
+        } else {
+            e.ymin = p1.y; e.ymax = p0.y; e.x_lo = p1.x;
+            e.dx_dy = (p0.x - p1.x) / (-dy); e.dir = -1;
+        }
+        edges[ne++] = e;
+    }
+    double ys_min = (double)s_lo * 0.25 + 0.125;
+    double ys_max = (double)s_hi * 0.25 + 0.125;
+    for (int ei = 0; ei < ne; ei++) {
+        const PolyEdge *e = &edges[ei];
+        if (e->ymax <= ys_min || e->ymin > ys_max) continue;
+        int se0 = (int)ceil((e->ymin - 0.125) * 4.0);
+        int se1 = (int)floor((e->ymax - 0.125) * 4.0);
+        if (se0 < s_lo) se0 = s_lo;
+        if (se1 > s_hi) se1 = s_hi;
+        while (se0 <= se1 && (double)se0 * 0.25 + 0.125 < e->ymin) se0++;
+        while (se1 >= se0 && (double)se1 * 0.25 + 0.125 >= e->ymax) se1--;
+        if (se0 > se1) continue;
+        double x = e->x_lo + (((double)se0 * 0.25 + 0.125) - e->ymin) * e->dx_dy;
+        double step = e->dx_dy * 0.25;
+        for (int si = se0; si <= se1; si++, x += step) {
+            if (solo_activas && d->poly_n[si] == 0) continue;
+            uint8_t k = d->poly_cn[si];
+            if (k >= POLY_MAX_CROSS) return 0;
+            size_t off = (size_t)si * POLY_MAX_CROSS + (size_t)k;
+            d->poly_cx[off] = (float)x;
+            d->poly_cd[off] = (int8_t)e->dir;
+            d->poly_cn[si] = (uint8_t)(k + 1);
+        }
+    }
+    return 1;
+}
+
 static void punto_flush(DispositivoAnacleto *d) {
     if (!d || !d->punto_activo) return;
     int w = d->punto_w, h = d->punto_h;
     Lienzo *l = d->punto_destino;
+    ClipMascara *cm = d->punto_clip_mask;
     if (d->punto_mask && w > 0 && h > 0 &&
         d->punto_y0 >= 0 && d->punto_y1 < h && d->punto_y0 <= d->punto_y1) {
         int puede_pintar = (l && lienzo_formato(l) == LIENZO_U8 &&
@@ -1999,14 +2330,25 @@ static void punto_flush(DispositivoAnacleto *d) {
             for (int y = d->punto_y0; y <= d->punto_y1; y++) {
                 uint16_t *row = d->punto_mask + (size_t)y * (size_t)w;
                 uint8_t *dst_row = base + (size_t)y * (size_t)paso;
+                const uint8_t *m_row = NULL;
+                if (cm && cm->alfa && y >= cm->y0 && y < cm->y0 + cm->h)
+                    m_row = cm->alfa + (size_t)(y - cm->y0) * (size_t)cm->w;
                 for (int x = 0; x < w; x++) {
                     uint16_t m = row[x];
                     if (!m) continue;
+                    row[x] = 0;
+                    float ca = 1.0f;
+                    if (cm && cm->alfa) {
+                        if (!m_row || x < cm->x0 || x >= cm->x0 + cm->w) continue;
+                        uint8_t ma = m_row[x - cm->x0];
+                        if (!ma) continue;
+                        ca = (float)ma * (1.0f / 255.0f);
+                    }
                     uint8_t *px = dst_row + (size_t)x * 4u;
-                    if (m == 0xFFFFu) {
+                    if (m == 0xFFFFu && ca >= 1.0f) {
                         memcpy(px, &rgba, 4);
                     } else {
-                        float a = (float)__builtin_popcount((unsigned)m) * (1.0f / 16.0f);
+                        float a = (float)__builtin_popcount((unsigned)m) * (1.0f / 16.0f) * ca;
                         float ic = 1.0f - a;
                         float ro = a * sr + ic * (float)px[0] + 0.5f;
                         float go = a * sg + ic * (float)px[1] + 0.5f;
@@ -2017,7 +2359,6 @@ static void punto_flush(DispositivoAnacleto *d) {
                         px[2] = (uint8_t)(bo > 255.0f ? 255.0f : bo);
                         px[3] = (uint8_t)(ao > 255.0f ? 255.0f : ao);
                     }
-                    row[x] = 0;
                 }
             }
             if (d->destino == l)
@@ -2028,6 +2369,8 @@ static void punto_flush(DispositivoAnacleto *d) {
                 memset(d->punto_mask + (size_t)y * (size_t)w, 0, (size_t)w * sizeof(uint16_t));
         }
     }
+    clip_mascara_unref(d->punto_clip_mask);
+    d->punto_clip_mask = NULL;
     d->punto_activo = 0;
     d->punto_destino = NULL;
     d->punto_y0 = 0;
@@ -2041,7 +2384,7 @@ static void circ_flush(DispositivoAnacleto *d) {
     int w = d->circ_w;
     int h = d->circ_h;
     Lienzo *l = d->circ_destino;
-    if (d->circ_acc && d->circ_l && d->circ_r && w > 0 && h > 0 &&
+    if (d->circ_acc && w > 0 && h > 0 &&
         d->circ_orig_y0 >= 0 && d->circ_orig_y1 < h &&
         d->circ_orig_y0 <= d->circ_orig_y1) {
         int puede_pintar = (l && lienzo_formato(l) == LIENZO_U8 &&
@@ -2052,22 +2395,44 @@ static void circ_flush(DispositivoAnacleto *d) {
             float sr = (float)(rgba & 255u);
             float sg = (float)((rgba >> 8) & 255u);
             float sb = (float)((rgba >> 16) & 255u);
-            for (int y = d->circ_y0; y <= d->circ_y1; y++) {
-                float *acc_row = d->circ_acc + (size_t)y * (size_t)w * 4u;
-                int base_idx = y * 4;
-                for (int s = 0; s < 4; s++) {
-                    float wl = d->circ_l[base_idx + s];
-                    float wr = d->circ_r[base_idx + s];
-                    if (wr > wl) circ_acumular_tramo(acc_row, w, wl, wr, sr, sg, sb);
+            if (d->circ_es_poly && d->poly_n && d->poly_x0 && d->poly_x1) {
+                for (int y = d->circ_y0; y <= d->circ_y1; y++) {
+                    float *acc_row = d->circ_acc + (size_t)y * (size_t)w * 4u;
+                    int base_idx = y * 4;
+                    for (int s = 0; s < 4; s++) {
+                        int si = base_idx + s;
+                        int sn = (int)d->poly_n[si];
+                        if (sn == 0) continue;
+                        const float *ox0 = d->poly_x0 + (size_t)si * POLY_MAX_SPANS;
+                        const float *ox1 = d->poly_x1 + (size_t)si * POLY_MAX_SPANS;
+                        for (int k = 0; k < sn; k++)
+                            if (ox1[k] > ox0[k])
+                                circ_acumular_tramo(acc_row, w, ox0[k], ox1[k], sr, sg, sb);
+                        d->poly_n[si] = 0;
+                    }
+                }
+            } else if (d->circ_l && d->circ_r) {
+                for (int y = d->circ_y0; y <= d->circ_y1; y++) {
+                    float *acc_row = d->circ_acc + (size_t)y * (size_t)w * 4u;
+                    int base_idx = y * 4;
+                    for (int s = 0; s < 4; s++) {
+                        float wl = d->circ_l[base_idx + s];
+                        float wr = d->circ_r[base_idx + s];
+                        if (wr > wl) circ_acumular_tramo(acc_row, w, wl, wr, sr, sg, sb);
+                    }
                 }
             }
         }
         if (puede_pintar) {
             uint8_t *base = lienzo_datos(l);
             int paso = lienzo_paso(l);
+            const ClipMascara *cm = d->circ_clip_mask;
             for (int y = d->circ_orig_y0; y <= d->circ_orig_y1; y++) {
                 float *acc_row = d->circ_acc + (size_t)y * (size_t)w * 4u;
                 uint8_t *dst_row = base + (size_t)y * (size_t)paso;
+                const uint8_t *m_row = (cm && cm->alfa && y >= cm->y0 && y < cm->y0 + cm->h)
+                                           ? cm->alfa + (size_t)(y - cm->y0) * (size_t)cm->w
+                                           : NULL;
                 for (int x = 0; x < w; x++) {
                     float *acc = acc_row + (size_t)x * 4u;
                     float a = acc[3];
@@ -2076,6 +2441,18 @@ static void circ_flush(DispositivoAnacleto *d) {
                         float r = acc[0] < 0.0f ? 0.0f : (acc[0] > 255.0f ? 255.0f : acc[0]);
                         float g = acc[1] < 0.0f ? 0.0f : (acc[1] > 255.0f ? 255.0f : acc[1]);
                         float b = acc[2] < 0.0f ? 0.0f : (acc[2] > 255.0f ? 255.0f : acc[2]);
+                        if (cm && cm->alfa) {
+                            if (!m_row || x < cm->x0 || x >= cm->x0 + cm->w) continue;
+                            uint8_t mv = m_row[x - cm->x0];
+                            if (!mv) continue;
+                            if (mv < 255u) {
+                                float ma = (float)mv * (1.0f / 255.0f);
+                                r *= ma;
+                                g *= ma;
+                                b *= ma;
+                                a *= ma;
+                            }
+                        }
                         uint8_t *px = dst_row + (size_t)x * 4u;
                         if (a >= 254.5f) {
                             px[0] = (uint8_t)(r + 0.5f);
@@ -2104,7 +2481,10 @@ static void circ_flush(DispositivoAnacleto *d) {
             }
         }
     }
+    clip_mascara_unref(d->circ_clip_mask);
+    d->circ_clip_mask = NULL;
     d->circ_activo = 0;
+    d->circ_es_poly = 0;
     d->circ_destino = NULL;
     d->circ_n_clips = 0;
     d->circ_orig_y0 = 0;
@@ -2377,6 +2757,160 @@ static void op_rellenar_cb(DispositivoAnacleto *d, void *ctx) {
     rellenar(d, o->r, o->regla, o->color, o->opacidad, NULL);
 }
 
+static int punto_asegurar(DispositivoAnacleto *d, Estado *e, const Clip *clip,
+                          int lw, int lh, uint32_t rgba, Rect cbox, int clip_rect) {
+    if (d->circ_activo) {
+        int pa = d->punto_activo;
+        d->punto_activo = 0;
+        circ_flush(d);
+        d->punto_activo = pa;
+    } else if (d->guion_activo) {
+        guion_flush(d);
+    }
+    d->ult_circ_valido = 0;
+    d->ult_poly_valido = 0;
+
+    int mismo_clip = 0;
+    if (d->punto_activo && d->punto_destino == d->destino &&
+        d->punto_rgba == rgba && d->punto_w == lw && d->punto_h == lh &&
+        d->punto_clip.x0 == cbox.x0 && d->punto_clip.y0 == cbox.y0 &&
+        d->punto_clip.x1 == cbox.x1 && d->punto_clip.y1 == cbox.y1) {
+        if (clip_rect && !d->punto_clip_mask) {
+            mismo_clip = 1;
+        } else if (!clip_rect && d->punto_clip_mask &&
+                   clip_mascara_coincide(d->punto_clip_mask, clip, matriz_lienzo(d, e))) {
+            mismo_clip = 1;
+        }
+    }
+    if (mismo_clip) return 1;
+
+    punto_flush(d);
+    ClipMascara *cm = NULL;
+    if (!clip_rect) {
+        int vacio = 0;
+        cm = clip_mascara_obtener(d, e, clip, cbox, &vacio);
+        if (vacio) return -1;
+        if (!cm) return 0;
+    }
+    size_t need = (size_t)lw * (size_t)lh;
+    if (d->punto_mask_cap < need) {
+        uint16_t *nm = a_calloc(need, sizeof(uint16_t));
+        if (!nm) {
+            clip_mascara_unref(cm);
+            return 0;
+        }
+        free(d->punto_mask);
+        d->punto_mask = nm;
+        d->punto_mask_cap = need;
+    }
+    d->punto_activo = 1;
+    d->punto_destino = d->destino;
+    d->punto_rgba = rgba;
+    d->punto_clip = cbox;
+    d->punto_clip_mask = cm;
+    d->punto_w = lw;
+    d->punto_h = lh;
+    d->punto_y0 = lh;
+    d->punto_y1 = -1;
+    return 1;
+}
+
+static int rellenar_pequeno_punto(DispositivoAnacleto *d, Estado *e,
+                                  const RutaContenido *r, Color c,
+                                  const Clip *clip) {
+    if (c.a < 0.999f || !r || !r->seg || r->n < 4 || r->n > 5) return 0;
+    if (d->origen.x != 0.0 || d->origen.y != 0.0 ||
+        lienzo_formato(d->destino) != LIENZO_U8)
+        return 0;
+    int lw = lienzo_ancho(d->destino), lh = lienzo_alto(d->destino);
+    if (lw <= 0 || lh <= 0 || lw > 4096 || lh > 4096) return 0;
+    if (r->seg[0].tipo != SEG_MOVER) return 0;
+    Punto pts[4];
+    int nv = 0;
+    pts[nv++] = punto_lienzo(e->ctm, r->seg[0].p0);
+    for (size_t i = 1; i < r->n; i++) {
+        if (r->seg[i].tipo == SEG_LINEA) {
+            if (nv >= 4) return 0;
+            pts[nv++] = punto_lienzo(e->ctm, r->seg[i].p0);
+        } else if (r->seg[i].tipo == SEG_CERRAR) {
+            if (i + 1 != r->n) return 0;
+        } else {
+            return 0;
+        }
+    }
+    if (nv != 4) return 0;
+    double lx0 = pts[0].x, lx1 = pts[0].x, ly0 = pts[0].y, ly1 = pts[0].y;
+    for (int i = 1; i < 4; i++) {
+        if (!isfinite(pts[i].x) || !isfinite(pts[i].y)) return 0;
+        if (pts[i].x < lx0) lx0 = pts[i].x;
+        if (pts[i].x > lx1) lx1 = pts[i].x;
+        if (pts[i].y < ly0) ly0 = pts[i].y;
+        if (pts[i].y > ly1) ly1 = pts[i].y;
+    }
+    if (!isfinite(lx0) || !isfinite(ly0) || lx1 - lx0 > 2.0 || ly1 - ly0 > 2.0)
+        return 0;
+    if (!(lx1 > lx0) || !(ly1 > ly0)) return 1;
+    Rect cbox = rect_interseca(recorte_operacion(d, e, clip), rect_lienzo(d->destino));
+    if (rect_vacio_p(cbox)) return 1;
+    if (lx1 <= cbox.x0 || lx0 >= cbox.x1 || ly1 <= cbox.y0 || ly0 >= cbox.y1) return 1;
+    int clip_rect = clip_todo_rect_alineado(clip, e->ctm);
+    uint32_t rgba = color_a_rgba8(c);
+    int st = punto_asegurar(d, e, clip, lw, lh, rgba, cbox, clip_rect);
+    if (st < 0) return 1;
+    if (st == 0) return 0;
+
+    int es_aabb = (fabs(pts[0].y - pts[1].y) <= 1e-6 && fabs(pts[1].x - pts[2].x) <= 1e-6 &&
+                   fabs(pts[2].y - pts[3].y) <= 1e-6 && fabs(pts[3].x - pts[0].x) <= 1e-6) ||
+                  (fabs(pts[0].x - pts[1].x) <= 1e-6 && fabs(pts[1].y - pts[2].y) <= 1e-6 &&
+                   fabs(pts[2].x - pts[3].x) <= 1e-6 && fabs(pts[3].y - pts[0].y) <= 1e-6);
+
+    int ix0 = (int)floor(fmax(lx0, cbox.x0));
+    int ix1 = (int)floor(fmin(lx1, cbox.x1));
+    int iy0 = (int)floor(fmax(ly0, cbox.y0));
+    int iy1 = (int)floor(fmin(ly1, cbox.y1));
+    if (ix0 < 0) ix0 = 0;
+    if (iy0 < 0) iy0 = 0;
+    if (ix1 >= lw) ix1 = lw - 1;
+    if (iy1 >= lh) iy1 = lh - 1;
+    for (int iy = iy0; iy <= iy1; iy++) {
+        uint16_t *row = d->punto_mask + (size_t)iy * (size_t)lw;
+        int y_hit = 0;
+        for (int ix = ix0; ix <= ix1; ix++) {
+            uint16_t m = 0;
+            for (int j = 0; j < 4; j++) {
+                double sy = (double)iy + ((double)j + 0.5) * 0.25;
+                if (sy < ly0 || sy > ly1 || sy < cbox.y0 || sy > cbox.y1) continue;
+                for (int k = 0; k < 4; k++) {
+                    double sx = (double)ix + ((double)k + 0.5) * 0.25;
+                    if (sx < lx0 || sx > lx1 || sx < cbox.x0 || sx > cbox.x1) continue;
+                    int dentro = 1;
+                    if (!es_aabb) {
+                        dentro = 0;
+                        for (int a = 0, b = 3; a < 4; b = a++) {
+                            if ((pts[a].y > sy) != (pts[b].y > sy)) {
+                                double xi = pts[a].x + (sy - pts[a].y) *
+                                                           (pts[b].x - pts[a].x) /
+                                                           (pts[b].y - pts[a].y);
+                                if (sx < xi) dentro = !dentro;
+                            }
+                        }
+                    }
+                    if (dentro) m |= (uint16_t)(1u << (j * 4 + k));
+                }
+            }
+            if (m) {
+                row[ix] |= m;
+                y_hit = 1;
+            }
+        }
+        if (y_hit) {
+            if (iy < d->punto_y0) d->punto_y0 = iy;
+            if (iy > d->punto_y1) d->punto_y1 = iy;
+        }
+    }
+    return 1;
+}
+
 static void rellenar(void *base, const RutaContenido *r, int regla, Color color,
                      double opacidad, const Clip *clip) {
     DispositivoAnacleto *d = (DispositivoAnacleto *)base;
@@ -2385,8 +2919,12 @@ static void rellenar(void *base, const RutaContenido *r, int regla, Color color,
     if (!d->destino || !r) return;
     if (d->celda.sin_color_activo) color = d->celda.color_base;
     int en_ko = ko_activo(d);
+    if (!en_ko && !d->ult_circ_valido && !d->ult_poly_valido && r->n >= 4 && r->n <= 5) {
+        Color cc = color_con_alfa(color, opacidad);
+        if (rellenar_pequeno_punto(d, e, r, cc, clip)) return;
+    }
     if (r->n == 5 && !en_ko && !d->circ_activo && !d->guion_activo && !d->punto_activo &&
-        !d->ult_circ_valido &&
+        !d->ult_circ_valido && !d->ult_poly_valido &&
         d->origen.x == 0.0 && d->origen.y == 0.0 &&
         lienzo_formato(d->destino) == LIENZO_U8 &&
         e->ctm.b == 0.0 && e->ctm.c == 0.0 &&
@@ -2464,9 +3002,11 @@ static void rellenar(void *base, const RutaContenido *r, int regla, Color color,
                                recorte_operacion(d, e, clip));
     if (rect_vacio_p(area)) return;
     Color c = color_con_alfa(color, opacidad);
-    // Ruta rápida incremental para recortes circulares seguidos de rellenos
-    // opacos que cubren el recorte activo.
-    if (!en_ko && c.a >= 0.999f && clip && clip->n > 0 && d->ult_circ_valido &&
+    // Ruta rápida incremental para recortes circulares o poligonales simples
+    // (incluidas estrellas no convexas) seguidos de rellenos opacos que cubren
+    // el recorte activo.
+    if (!en_ko && c.a >= 0.999f && clip && clip->n > 0 &&
+        (d->ult_circ_valido || d->ult_poly_valido) &&
         lienzo_formato(d->destino) == LIENZO_U8 && d->origen.x == 0 && d->origen.y == 0) {
         int lw = lienzo_ancho(d->destino), lh = lienzo_alto(d->destino);
         Rect rbox = caja_transformada(r->caja, e->ctm);
@@ -2474,12 +3014,264 @@ static void rellenar(void *base, const RutaContenido *r, int regla, Color color,
                     rbox.x0 <= area.x0 + 0.01 && rbox.y0 <= area.y0 + 0.01 &&
                     rbox.x1 >= area.x1 - 0.01 && rbox.y1 >= area.y1 - 0.01;
         if (cubre && lw > 0 && lh > 0 && lw <= 4096 && lh <= 4096) {
+            uint32_t rgba = color_a_rgba8(c);
+            if (d->ult_poly_valido) {
+                int nv = d->ult_poly_n;
+                int p_regla = d->ult_poly_regla;
+                const Punto *ppts = d->ult_poly_pts;
+                double pymin = ppts[0].y, pymax = ppts[0].y;
+                for (int i = 1; i < nv; i++) {
+                    if (ppts[i].y < pymin) pymin = ppts[i].y;
+                    if (ppts[i].y > pymax) pymax = ppts[i].y;
+                }
+                if (d->circ_activo && d->circ_destino == d->destino &&
+                    clip->n == d->circ_n_clips + 1 && d->circ_w == lw && d->circ_h == lh &&
+                    poly_asegurar_buffers(d, lw, lh, 1)) {
+                    if (!d->circ_es_poly) poly_promover_de_circ(d);
+                    uint32_t prev_c = d->circ_color;
+                    float sr = (float)(prev_c & 255u);
+                    float sg = (float)((prev_c >> 8) & 255u);
+                    float sb = (float)((prev_c >> 16) & 255u);
+                    int ny0 = d->circ_y1 + 1, ny1 = -1;
+                    if (d->circ_y0 >= 0 && d->circ_y1 < lh && d->circ_y0 <= d->circ_y1) {
+                        int y_lo = (int)floor(pymin);
+                        int y_hi = (int)floor(pymax);
+                        if (y_lo < d->circ_y0) y_lo = d->circ_y0;
+                        if (y_hi > d->circ_y1) y_hi = d->circ_y1;
+                        // Flush rows strictly outside new polygon bbox.
+                        for (int y = d->circ_y0; y < y_lo && y <= d->circ_y1; y++) {
+                            float *acc_row = d->circ_acc + (size_t)y * (size_t)lw * 4u;
+                            int base_idx = y * 4;
+                            for (int s = 0; s < 4; s++) {
+                                int si = base_idx + s;
+                                int sn = (int)d->poly_n[si];
+                                if (!sn) continue;
+                                const float *ox0 = d->poly_x0 + (size_t)si * POLY_MAX_SPANS;
+                                const float *ox1 = d->poly_x1 + (size_t)si * POLY_MAX_SPANS;
+                                for (int k = 0; k < sn; k++)
+                                    circ_acumular_tramo(acc_row, lw, ox0[k], ox1[k], sr, sg, sb);
+                                d->poly_n[si] = 0;
+                            }
+                        }
+                        int y3 = y_hi + 1;
+                        if (y3 < d->circ_y0) y3 = d->circ_y0;
+                        for (int y = y3; y <= d->circ_y1; y++) {
+                            float *acc_row = d->circ_acc + (size_t)y * (size_t)lw * 4u;
+                            int base_idx = y * 4;
+                            for (int s = 0; s < 4; s++) {
+                                int si = base_idx + s;
+                                int sn = (int)d->poly_n[si];
+                                if (!sn) continue;
+                                const float *ox0 = d->poly_x0 + (size_t)si * POLY_MAX_SPANS;
+                                const float *ox1 = d->poly_x1 + (size_t)si * POLY_MAX_SPANS;
+                                for (int k = 0; k < sn; k++)
+                                    circ_acumular_tramo(acc_row, lw, ox0[k], ox1[k], sr, sg, sb);
+                                d->poly_n[si] = 0;
+                            }
+                        }
+                        if (y_lo <= y_hi) {
+                            if (!poly_raster_cruces(d, ppts, nv, y_lo * 4, y_hi * 4 + 3, 1))
+                                goto circ_caer_normal;
+                            float lw_f = (float)lw;
+                            for (int y = y_lo; y <= y_hi; y++) {
+                                float *acc_row = d->circ_acc + (size_t)y * (size_t)lw * 4u;
+                                int base_idx = y * 4;
+                                int row_active = 0;
+                                for (int s = 0; s < 4; s++) {
+                                    int si = base_idx + s;
+                                    if (!d->poly_n[si]) continue;
+                                    float *ox0 = d->poly_x0 + (size_t)si * POLY_MAX_SPANS;
+                                    float *ox1 = d->poly_x1 + (size_t)si * POLY_MAX_SPANS;
+                                    int cn = (int)d->poly_cn[si];
+                                    float nx0[POLY_MAX_SPANS], nx1[POLY_MAX_SPANS];
+                                    int nn = cn >= 2 ? poly_cruces_a_tramos(
+                                                           d->poly_cx + (size_t)si * POLY_MAX_CROSS,
+                                                           d->poly_cd + (size_t)si * POLY_MAX_CROSS,
+                                                           cn, p_regla, lw_f, nx0, nx1)
+                                                     : 0;
+                                    poly_intersecar_sublinea(acc_row, lw, ox0, ox1, &d->poly_n[si],
+                                                             nx0, nx1, nn, sr, sg, sb);
+                                    if (d->poly_n[si]) row_active = 1;
+                                }
+                                if (row_active) {
+                                    if (y < ny0) ny0 = y;
+                                    ny1 = y;
+                                }
+                            }
+                        }
+                    }
+                    d->circ_y0 = ny0;
+                    d->circ_y1 = ny1;
+                    d->circ_color = rgba;
+                    d->circ_n_clips = clip->n;
+                    d->ult_poly_valido = 0;
+                    return;
+                }
+                if (!d->circ_activo && poly_asegurar_buffers(d, lw, lh, 1)) {
+                    ClipMascara *outer_cm = NULL;
+                    if (!clip_anteriores_rect_alineado(clip, e->ctm)) {
+                        Clip outer = {clip->recortes, clip->n - 1, clip->caja};
+                        int vacio = 0;
+                        outer_cm = clip_mascara_obtener(d, e, &outer, area, &vacio);
+                        if (vacio) {
+                            d->ult_poly_valido = 0;
+                            return;
+                        }
+                        if (!outer_cm) goto circ_caer_normal;
+                    }
+                    int y_lo = (int)floor(fmax(pymin, area.y0));
+                    int y_hi = (int)floor(fmin(pymax, area.y1));
+                    if (y_lo < 0) y_lo = 0;
+                    if (y_hi >= lh) y_hi = lh - 1;
+                    memset(d->poly_n, 0, (size_t)lh * 4u);
+                    int ny0 = lh, ny1 = -1;
+                    if (y_lo <= y_hi &&
+                        poly_raster_cruces(d, ppts, nv, y_lo * 4, y_hi * 4 + 3, 0)) {
+                        float ax0_f = (float)fmax(0.0, area.x0);
+                        float ax1_f = (float)fmin((double)lw, area.x1);
+                        for (int y = y_lo; y <= y_hi; y++) {
+                            int base_idx = y * 4;
+                            int row_active = 0;
+                            for (int s = 0; s < 4; s++) {
+                                int si = base_idx + s;
+                                int cn = (int)d->poly_cn[si];
+                                if (cn < 2) continue;
+                                float nx0[POLY_MAX_SPANS], nx1[POLY_MAX_SPANS];
+                                int nn = poly_cruces_a_tramos(
+                                    d->poly_cx + (size_t)si * POLY_MAX_CROSS,
+                                    d->poly_cd + (size_t)si * POLY_MAX_CROSS,
+                                    cn, p_regla, ax1_f, nx0, nx1);
+                                float *ox0 = d->poly_x0 + (size_t)si * POLY_MAX_SPANS;
+                                float *ox1 = d->poly_x1 + (size_t)si * POLY_MAX_SPANS;
+                                int out_n = 0;
+                                for (int k = 0; k < nn; k++) {
+                                    float a = nx0[k] < ax0_f ? ax0_f : nx0[k];
+                                    float b = nx1[k] > ax1_f ? ax1_f : nx1[k];
+                                    if (b > a) {
+                                        ox0[out_n] = a;
+                                        ox1[out_n] = b;
+                                        out_n++;
+                                    }
+                                }
+                                d->poly_n[si] = (uint8_t)out_n;
+                                if (out_n) row_active = 1;
+                            }
+                            if (row_active) {
+                                if (y < ny0) ny0 = y;
+                                ny1 = y;
+                            }
+                        }
+                        d->circ_activo = 1;
+                        d->circ_es_poly = 1;
+                        d->circ_w = lw;
+                        d->circ_h = lh;
+                        d->circ_orig_y0 = ny0;
+                        d->circ_orig_y1 = ny1;
+                        d->circ_y0 = ny0;
+                        d->circ_y1 = ny1;
+                        d->circ_color = rgba;
+                        d->circ_n_clips = clip->n;
+                        d->circ_destino = d->destino;
+                        d->circ_clip_mask = outer_cm;
+                        d->ult_poly_valido = 0;
+                        marcar_sucio(d, area);
+                        return;
+                    }
+                    clip_mascara_unref(outer_cm);
+                }
+                goto circ_caer_normal;
+            }
             double cx = d->ult_circ_cx, cy = d->ult_circ_cy;
             double rad = d->ult_circ_r, r2 = rad * rad;
-            uint32_t rgba = color_a_rgba8(c);
             if (d->circ_activo && d->circ_destino == d->destino &&
                 clip->n == d->circ_n_clips + 1 && d->circ_w == lw && d->circ_h == lh &&
-                d->circ_acc && d->circ_l && d->circ_r) {
+                d->circ_es_poly && d->poly_n && d->poly_x0 && d->poly_x1 && d->circ_acc) {
+                uint32_t prev_c = d->circ_color;
+                float sr = (float)(prev_c & 255u);
+                float sg = (float)((prev_c >> 8) & 255u);
+                float sb = (float)((prev_c >> 16) & 255u);
+                int ny0 = d->circ_y1 + 1, ny1 = -1;
+                if (d->circ_y0 >= 0 && d->circ_y1 < lh && d->circ_y0 <= d->circ_y1) {
+                    int y_lo = (int)floor(cy - rad) - 1;
+                    int y_hi = (int)ceil(cy + rad) + 1;
+                    if (y_lo < d->circ_y0) y_lo = d->circ_y0;
+                    if (y_hi > d->circ_y1) y_hi = d->circ_y1;
+                    for (int y = d->circ_y0; y < y_lo && y <= d->circ_y1; y++) {
+                        float *acc_row = d->circ_acc + (size_t)y * (size_t)lw * 4u;
+                        int base_idx = y * 4;
+                        for (int s = 0; s < 4; s++) {
+                            int si = base_idx + s;
+                            int sn = (int)d->poly_n[si];
+                            if (!sn) continue;
+                            const float *ox0 = d->poly_x0 + (size_t)si * POLY_MAX_SPANS;
+                            const float *ox1 = d->poly_x1 + (size_t)si * POLY_MAX_SPANS;
+                            for (int k = 0; k < sn; k++)
+                                circ_acumular_tramo(acc_row, lw, ox0[k], ox1[k], sr, sg, sb);
+                            d->poly_n[si] = 0;
+                        }
+                    }
+                    double lw_d = (double)lw;
+                    for (int y = y_lo; y <= y_hi; y++) {
+                        float *acc_row = d->circ_acc + (size_t)y * (size_t)lw * 4u;
+                        int base_idx = y * 4;
+                        int row_active = 0;
+                        for (int s = 0; s < 4; s++) {
+                            int si = base_idx + s;
+                            if (!d->poly_n[si]) continue;
+                            double ys = (double)y + (0.125 + 0.25 * (double)s);
+                            double dy = ys - cy, dy2 = dy * dy;
+                            float *ox0 = d->poly_x0 + (size_t)si * POLY_MAX_SPANS;
+                            float *ox1 = d->poly_x1 + (size_t)si * POLY_MAX_SPANS;
+                            if (dy2 >= r2) {
+                                int sn = (int)d->poly_n[si];
+                                for (int k = 0; k < sn; k++)
+                                    circ_acumular_tramo(acc_row, lw, ox0[k], ox1[k], sr, sg, sb);
+                                d->poly_n[si] = 0;
+                                continue;
+                            }
+                            double dx = sqrt(r2 - dy2);
+                            double nl_d = cx - dx, nr_d = cx + dx;
+                            if (nl_d < 0.0) nl_d = 0.0;
+                            else if (nl_d > lw_d) nl_d = lw_d;
+                            if (nr_d < 0.0) nr_d = 0.0;
+                            else if (nr_d > lw_d) nr_d = lw_d;
+                            float nx0 = (float)nl_d, nx1 = (float)nr_d;
+                            poly_intersecar_sublinea(acc_row, lw, ox0, ox1, &d->poly_n[si],
+                                                     &nx0, &nx1, nx1 > nx0 ? 1 : 0, sr, sg, sb);
+                            if (d->poly_n[si]) row_active = 1;
+                        }
+                        if (row_active) {
+                            if (y < ny0) ny0 = y;
+                            ny1 = y;
+                        }
+                    }
+                    int y3 = y_hi + 1;
+                    if (y3 < d->circ_y0) y3 = d->circ_y0;
+                    for (int y = y3; y <= d->circ_y1; y++) {
+                        float *acc_row = d->circ_acc + (size_t)y * (size_t)lw * 4u;
+                        int base_idx = y * 4;
+                        for (int s = 0; s < 4; s++) {
+                            int si = base_idx + s;
+                            int sn = (int)d->poly_n[si];
+                            if (!sn) continue;
+                            const float *ox0 = d->poly_x0 + (size_t)si * POLY_MAX_SPANS;
+                            const float *ox1 = d->poly_x1 + (size_t)si * POLY_MAX_SPANS;
+                            for (int k = 0; k < sn; k++)
+                                circ_acumular_tramo(acc_row, lw, ox0[k], ox1[k], sr, sg, sb);
+                            d->poly_n[si] = 0;
+                        }
+                    }
+                }
+                d->circ_y0 = ny0;
+                d->circ_y1 = ny1;
+                d->circ_color = rgba;
+                d->circ_n_clips = clip->n;
+                d->ult_circ_valido = 0;
+                return;
+            }
+            if (d->circ_activo && d->circ_destino == d->destino &&
+                clip->n == d->circ_n_clips + 1 && d->circ_w == lw && d->circ_h == lh &&
+                !d->circ_es_poly && d->circ_acc && d->circ_l && d->circ_r) {
                 uint32_t prev_c = d->circ_color;
                 float sr = (float)(prev_c & 255u);
                 float sg = (float)((prev_c >> 8) & 255u);
@@ -2609,7 +3401,18 @@ static void rellenar(void *base, const RutaContenido *r, int regla, Color color,
                 d->ult_circ_valido = 0;
                 return;
             }
-            if (!d->circ_activo && clip->n == 1) {
+            if (!d->circ_activo) {
+                ClipMascara *outer_cm = NULL;
+                if (!clip_anteriores_rect_alineado(clip, e->ctm)) {
+                    Clip outer = {clip->recortes, clip->n - 1, clip->caja};
+                    int vacio = 0;
+                    outer_cm = clip_mascara_obtener(d, e, &outer, area, &vacio);
+                    if (vacio) {
+                        d->ult_circ_valido = 0;
+                        return;
+                    }
+                    if (!outer_cm) goto circ_caer_normal;
+                }
                 size_t need_lr = (size_t)lh * 4u;
                 size_t need_px = (size_t)lw * (size_t)lh;
                 int ok = (need_lr <= (size_t)INT_MAX &&
@@ -2641,6 +3444,10 @@ static void rellenar(void *base, const RutaContenido *r, int regla, Color color,
                         int row_active = 0;
                         for (int s = 0; s < 4; s++) {
                             double ys = (double)y + (0.125 + 0.25 * (double)s);
+                            if (ys < area.y0 || ys > area.y1) {
+                                d->circ_l[base_idx + s] = d->circ_r[base_idx + s] = 0.0f;
+                                continue;
+                            }
                             double dy = ys - cy;
                             double dy2 = dy * dy;
                             if (dy2 >= r2) {
@@ -2665,6 +3472,7 @@ static void rellenar(void *base, const RutaContenido *r, int regla, Color color,
                         }
                     }
                     d->circ_activo = 1;
+                    d->circ_es_poly = 0;
                     d->circ_w = lw;
                     d->circ_h = lh;
                     d->circ_orig_y0 = ny0;
@@ -2674,14 +3482,17 @@ static void rellenar(void *base, const RutaContenido *r, int regla, Color color,
                     d->circ_color = rgba;
                     d->circ_n_clips = clip->n;
                     d->circ_destino = d->destino;
+                    d->circ_clip_mask = outer_cm;
                     d->ult_circ_valido = 0;
                     marcar_sucio(d, area);
                     return;
                 }
+                clip_mascara_unref(outer_cm);
             }
         }
     }
-    // circ_flush vacía también el acumulador de guiones: solo se puede saltar
+circ_caer_normal:
+    // circ_flush vacía también el acumulador de guiones y puntos.
     // si ninguno de los dos está activo.
     if (d->circ_activo || d->guion_activo || d->punto_activo) circ_flush(d);
     d->ult_circ_valido = 0;
@@ -2793,14 +3604,90 @@ static void acumula_banda(float *cov, int w, int h, int x0, int y0,
     }
 }
 
+static void acumula_segmento_delgado(float *cov, int w, int h, int x0, int y0,
+                                     double ax, double ay, double bx, double by,
+                                     double mitad) {
+    if (fabs(ay - by) <= 1e-4) {
+        acumula_banda(cov, w, h, x0, y0, fmin(ax, bx), ay - mitad,
+                      fmax(ax, bx), ay + mitad);
+        return;
+    }
+    if (fabs(ax - bx) <= 1e-4) {
+        acumula_banda(cov, w, h, x0, y0, ax - mitad, fmin(ay, by),
+                      ax + mitad, fmax(ay, by));
+        return;
+    }
+    double dx = bx - ax, dy = by - ay;
+    double len = hypot(dx, dy);
+    if (!(len > 0.0) || !isfinite(len)) return;
+    double grosor = 2.0 * mitad;
+    if (len <= 1.0 && grosor <= 1.0) {
+        double mx = 0.5 * (ax + bx), my = 0.5 * (ay + by);
+        int px = (int)floor(mx), py = (int)floor(my);
+        if (px >= x0 && px < x0 + w && py >= y0 && py < y0 + h)
+            cov[(size_t)(py - y0) * (size_t)w + (size_t)(px - x0)] += (float)(len * grosor);
+        return;
+    }
+    double ux = dx / len, uy = dy / len;
+    double nx = -uy, ny = ux;
+    double pad = mitad + 0.5;
+    double bx0 = fmin(ax, bx) - pad, bx1 = fmax(ax, bx) + pad;
+    double by0 = fmin(ay, by) - pad, by1 = fmax(ay, by) + pad;
+    if (bx1 <= (double)x0 || bx0 >= (double)(x0 + w) ||
+        by1 <= (double)y0 || by0 >= (double)(y0 + h))
+        return;
+    // Fast step walk for long thin rotated segments (len > 4 px).
+    if (len > 4.0 && grosor <= 1.0) {
+        double step = 0.75;
+        int nst = (int)ceil(len / step);
+        if (nst < 1) nst = 1;
+        double sl = len / (double)nst;
+        double ex = fabs(nx) * mitad, ey = fabs(ny) * mitad;
+        float add = (float)(grosor * sl);
+        for (int s = 0; s < nst; s++) {
+            double t = ((double)s + 0.5) / (double)nst;
+            double sx = ax + dx * t, sy = ay + dy * t;
+            int px = (int)floor(sx), py = (int)floor(sy);
+            if (px >= x0 && px < x0 + w && py >= y0 && py < y0 + h) {
+                (void)ex; (void)ey;
+                cov[(size_t)(py - y0) * (size_t)w + (size_t)(px - x0)] += add;
+            }
+        }
+        return;
+    }
+    int px0 = (int)floor(bx0); if (px0 < x0) px0 = x0;
+    int px1 = (int)ceil(bx1);  if (px1 > x0 + w) px1 = x0 + w;
+    int py0 = (int)floor(by0); if (py0 < y0) py0 = y0;
+    int py1 = (int)ceil(by1);  if (py1 > y0 + h) py1 = y0 + h;
+    for (int py = py0; py < py1; py++) {
+        double cy = (double)py + 0.5 - ay;
+        float *fila = cov + (size_t)(py - y0) * (size_t)w;
+        for (int px = px0; px < px1; px++) {
+            double cx = (double)px + 0.5 - ax;
+            double u = cx * ux + cy * uy;
+            if (u < -0.5 || u > len + 0.5) continue;
+            double v = fabs(cx * nx + cy * ny);
+            double mv = mitad + 0.5 - v;
+            if (mv <= 0.0) continue;
+            double cov_n = mv >= 1.0 ? 1.0 : mv;
+            double mu = fmin(u + 0.5, len + 0.5 - u);
+            double cov_u = mu >= 1.0 ? 1.0 : mu;
+            fila[px - x0] += (float)(cov_n * cov_u);
+        }
+    }
+}
+
 typedef struct {
     const RutaContenido *r;
     Matriz ml;
     atomic_int *valido;
 } TrazoValidacion;
 
-// Valida una franja [lo, hi) de segmentos: rectos y horizontales o verticales.
-// Igual que el bucle en serie: para k > 0 el punto previo es seg[k-1].p0.
+static inline Punto seg_fin(const Segmento *s) {
+    return s->tipo == SEG_CURVA ? s->p2 : s->p0;
+}
+
+// Valida una franja [lo, hi) de segmentos rectos (incluidas Bézier colineales).
 static void trazo_validar_franja(void *ctx, int i, int n) {
     TrazoValidacion *t = (TrazoValidacion *)ctx;
     size_t lo = (size_t)i * t->r->n / (size_t)n;
@@ -2808,16 +3695,11 @@ static void trazo_validar_franja(void *ctx, int i, int n) {
     for (size_t k = lo; k < hi; k++) {
         const Segmento *s = &t->r->seg[k];
         if (s->tipo == SEG_CURVA) {
-            atomic_store_explicit(t->valido, 0, memory_order_relaxed);
-            return;
-        }
-        if (s->tipo == SEG_MOVER) continue;
-        Punto prev = k == 0 ? t->r->seg[0].p0 : t->r->seg[k - 1].p0;
-        Punto a = punto_lienzo(t->ml, prev);
-        Punto b = punto_lienzo(t->ml, s->p0);
-        if (fabs(a.y - b.y) > 1e-4 && fabs(a.x - b.x) > 1e-4) {
-            atomic_store_explicit(t->valido, 0, memory_order_relaxed);
-            return;
+            Punto prev = k == 0 ? t->r->seg[0].p0 : seg_fin(&t->r->seg[k - 1]);
+            if (!curva_es_recta(prev, s->p0, s->p1, s->p2)) {
+                atomic_store_explicit(t->valido, 0, memory_order_relaxed);
+                return;
+            }
         }
     }
 }
@@ -2831,6 +3713,7 @@ typedef struct {
     Matriz ml;
     double mitad;
     float cr, cg, cb, ca;
+    const ClipMascara *cm;
 } TrazoBanda;
 
 // Acumula y compone una franja de filas: cada franja escribe filas distintas de
@@ -2843,31 +3726,40 @@ static void trazo_banda(void *ctx, int i, int n) {
     if (sh <= 0) return;
     double ylo = (double)(t->y0 + ry0), yhi = (double)(t->y0 + ry1);
     float *cv = t->cov + (size_t)ry0 * (size_t)t->w;
+    double pad = t->mitad + 0.5;
     for (size_t k = 0; k < t->r->n; k++) {
         const Segmento *s = &t->r->seg[k];
         if (s->tipo == SEG_MOVER) continue;
-        Punto prev = k == 0 ? t->r->seg[0].p0 : t->r->seg[k - 1].p0;
+        Punto prev = k == 0 ? t->r->seg[0].p0 : seg_fin(&t->r->seg[k - 1]);
         Punto a = punto_lienzo(t->ml, prev);
-        Punto b = punto_lienzo(t->ml, s->p0);
-        double vy0 = fmin(a.y, b.y) - t->mitad;
-        double vy1 = fmax(a.y, b.y) + t->mitad;
+        Punto b = punto_lienzo(t->ml, seg_fin(s));
+        double vy0 = fmin(a.y, b.y) - pad;
+        double vy1 = fmax(a.y, b.y) + pad;
         if (!(vy0 < yhi) || !(vy1 > ylo)) continue;
-        if (fabs(a.y - b.y) <= 1e-4) {
-            acumula_banda(cv, t->w, sh, t->x0, t->y0 + ry0, fmin(a.x, b.x),
-                          a.y - t->mitad, fmax(a.x, b.x), a.y + t->mitad);
-        } else {
-            acumula_banda(cv, t->w, sh, t->x0, t->y0 + ry0, a.x - t->mitad,
-                          fmin(a.y, b.y), a.x + t->mitad, fmax(a.y, b.y));
-        }
+        acumula_segmento_delgado(cv, t->w, sh, t->x0, t->y0 + ry0,
+                                 a.x, a.y, b.x, b.y, t->mitad);
     }
     if (!(t->ca > 0.0f)) return;
+    const ClipMascara *cm = t->cm;
     for (int py = ry0; py < ry1; py++) {
         const float *fila = t->cov + (size_t)py * (size_t)t->w;
         uint8_t *df = t->dest + (size_t)(t->y0 + py) * (size_t)t->paso + (size_t)t->x0 * 4u;
+        int dy_abs = t->y0 + py;
+        const uint8_t *m_row = (cm && cm->alfa && dy_abs >= cm->y0 && dy_abs < cm->y0 + cm->h)
+                                   ? cm->alfa + (size_t)(dy_abs - cm->y0) * (size_t)cm->w
+                                   : NULL;
         for (int px = 0; px < t->w; px++) {
             float cvv = fila[px];
             if (!(cvv > 0.0f)) continue;
-            float a = (cvv > 1.0f ? 1.0f : cvv) * t->ca;
+            float ma = 1.0f;
+            if (cm && cm->alfa) {
+                int dx_abs = t->x0 + px;
+                if (!m_row || dx_abs < cm->x0 || dx_abs >= cm->x0 + cm->w) continue;
+                uint8_t mv = m_row[dx_abs - cm->x0];
+                if (!mv) continue;
+                ma = (float)mv * (1.0f / 255.0f);
+            }
+            float a = (cvv > 1.0f ? 1.0f : cvv) * t->ca * ma;
             if (a > 1.0f) a = 1.0f;
             float ic = 1.0f - a;
             uint8_t *q = df + (size_t)px * 4u;
@@ -2891,7 +3783,7 @@ typedef struct {
 
 // Acumula y valida a la vez una franja de segmentos en su propio búfer de
 // cobertura: cada hilo escribe solo su trozo de covs, así que no comparten
-// píxel. La validación es la misma que la de trazo_validar_franja.
+// píxel. Admite segmentos alineados y rotados.
 static void trazo_acum_franja(void *ctx, int i, int n) {
     TrazoAcum *t = (TrazoAcum *)ctx;
     size_t lo = (size_t)i * t->r->n / (size_t)n;
@@ -2904,24 +3796,18 @@ static void trazo_acum_franja(void *ctx, int i, int n) {
             return;
         const Segmento *s = &t->r->seg[k];
         if (s->tipo == SEG_CURVA) {
-            atomic_store_explicit(t->valido, 0, memory_order_relaxed);
-            return;
+            Punto prev = k == 0 ? t->r->seg[0].p0 : seg_fin(&t->r->seg[k - 1]);
+            if (!curva_es_recta(prev, s->p0, s->p1, s->p2)) {
+                atomic_store_explicit(t->valido, 0, memory_order_relaxed);
+                return;
+            }
         }
         if (s->tipo == SEG_MOVER) continue;
-        Punto prev = k == 0 ? t->r->seg[0].p0 : t->r->seg[k - 1].p0;
+        Punto prev = k == 0 ? t->r->seg[0].p0 : seg_fin(&t->r->seg[k - 1]);
         Punto a = punto_lienzo(t->ml, prev);
-        Punto b = punto_lienzo(t->ml, s->p0);
-        if (fabs(a.y - b.y) > 1e-4 && fabs(a.x - b.x) > 1e-4) {
-            atomic_store_explicit(t->valido, 0, memory_order_relaxed);
-            return;
-        }
-        if (fabs(a.y - b.y) <= 1e-4) {
-            acumula_banda(cv, t->w, t->h, t->x0, t->y0, fmin(a.x, b.x), a.y - t->mitad,
-                          fmax(a.x, b.x), a.y + t->mitad);
-        } else {
-            acumula_banda(cv, t->w, t->h, t->x0, t->y0, a.x - t->mitad, fmin(a.y, b.y),
-                          a.x + t->mitad, fmax(a.y, b.y));
-        }
+        Punto b = punto_lienzo(t->ml, seg_fin(s));
+        acumula_segmento_delgado(cv, t->w, t->h, t->x0, t->y0,
+                                 a.x, a.y, b.x, b.y, t->mitad);
     }
 }
 
@@ -2932,6 +3818,7 @@ typedef struct {
     uint8_t *dest;
     int paso, w, h, x0, y0;
     float cr, cg, cb, ca;
+    const ClipMascara *cm;
 } TrazoMezclar;
 
 // Suma los búferes de la primera pasada y compone su franja de filas: cada hilo
@@ -2940,15 +3827,28 @@ static void trazo_mezclar_banda(void *ctx, int i, int n) {
     TrazoMezclar *t = (TrazoMezclar *)ctx;
     int ry0 = (int)(((long)i * t->h) / n);
     int ry1 = (int)(((long)(i + 1) * t->h) / n);
+    const ClipMascara *cm = t->cm;
     for (int py = ry0; py < ry1; py++) {
         uint8_t *df = t->dest + (size_t)(t->y0 + py) * (size_t)t->paso + (size_t)t->x0 * 4u;
         size_t base = (size_t)py * (size_t)t->w;
+        int dy_abs = t->y0 + py;
+        const uint8_t *m_row = (cm && cm->alfa && dy_abs >= cm->y0 && dy_abs < cm->y0 + cm->h)
+                                   ? cm->alfa + (size_t)(dy_abs - cm->y0) * (size_t)cm->w
+                                   : NULL;
         for (int px = 0; px < t->w; px++) {
             float cvv = 0.0f;
             for (int q = 0; q < t->n_h; q++)
                 cvv += t->covs[(size_t)q * t->npix + base + (size_t)px];
             if (!(cvv > 0.0f)) continue;
-            float a = (cvv > 1.0f ? 1.0f : cvv) * t->ca;
+            float ma = 1.0f;
+            if (cm && cm->alfa) {
+                int dx_abs = t->x0 + px;
+                if (!m_row || dx_abs < cm->x0 || dx_abs >= cm->x0 + cm->w) continue;
+                uint8_t mv = m_row[dx_abs - cm->x0];
+                if (!mv) continue;
+                ma = (float)mv * (1.0f / 255.0f);
+            }
+            float a = (cvv > 1.0f ? 1.0f : cvv) * t->ca * ma;
             if (a > 1.0f) a = 1.0f;
             float ic = 1.0f - a;
             uint8_t *px8 = df + (size_t)px * 4u;
@@ -2965,9 +3865,9 @@ static int trazar_delgado_recto(DispositivoAnacleto *d, Estado *e,
                                Rect area, const Clip *clip) {
     if (!d->destino || lienzo_formato(d->destino) != LIENZO_U8) return 0;
     if (r->n < 64) return 0;
-    if (!clip_todo_rect_alineado(clip, e->ctm)) return 0;
+    int clip_rect = clip_todo_rect_alineado(clip, e->ctm);
     double w_px = grosor * matriz_escala(e->ctm);
-    if (!(w_px > 0.0) || w_px > 0.5) return 0;
+    if (!(w_px > 0.0) || w_px > 2.5) return 0;
     Matriz ml = matriz_lienzo(d, e);
     int paralelo = r->n >= 4096 && d->pool && pool_nucleos(d->pool) >= 2;
     Rect dst_area = rect_pixeles(rect_interseca(
@@ -2977,6 +3877,13 @@ static int trazar_delgado_recto(DispositivoAnacleto *d, Estado *e,
     int w = pixeles_de(dst_area.x1 - dst_area.x0);
     int h = pixeles_de(dst_area.y1 - dst_area.y0);
     if (w <= 0 || h <= 0 || (int64_t)w * h > 16777216) return 0;
+    ClipMascara *cm = NULL;
+    if (!clip_rect) {
+        int vacio = 0;
+        cm = clip_mascara_obtener(d, e, clip, dst_area, &vacio);
+        if (vacio) return 1;
+        if (!cm) return 0;
+    }
     float cr = c.r < 0.0f ? 0.0f : (c.r > 1.0f ? 1.0f : c.r);
     float cg = c.g < 0.0f ? 0.0f : (c.g > 1.0f ? 1.0f : c.g);
     float cb = c.b < 0.0f ? 0.0f : (c.b > 1.0f ? 1.0f : c.b);
@@ -2985,8 +3892,7 @@ static int trazar_delgado_recto(DispositivoAnacleto *d, Estado *e,
     int paso = lienzo_paso(d->destino);
     double mitad = w_px * 0.5;
     // Pase único: cada hilo valida y acumula su franja de segmentos en un búfer
-    // propio y luego se suman y se componen por filas. Solo con el área pequeña:
-    // el coste en memoria es n_h * w * h floats.
+    // propio y luego se suman y se componen por filas.
     if (paralelo && (size_t)w * (size_t)h <= 2097152u) {
         size_t npix = (size_t)w * (size_t)h;
         int n_h = pool_nucleos(d->pool);
@@ -3003,21 +3909,23 @@ static int trazar_delgado_recto(DispositivoAnacleto *d, Estado *e,
                 pool_paralelo(d->pool, trazo_acum_franja, &ta, n_h);
                 if (!atomic_load_explicit(&valido, memory_order_relaxed)) {
                     free(covs);
+                    clip_mascara_unref(cm);
                     return 0;
                 }
                 if (ca > 0.0f) {
-                    TrazoMezclar tm = {covs, npix, n_h, dest, paso, w,  h,
-                                       x0,   y0,   cr,  cg,   cb,   ca};
+                    TrazoMezclar tm = {covs, npix, n_h, dest, paso, w, h,
+                                       x0,   y0,   cr,  cg,   cb,   ca, cm};
                     int n_b = n_h < h ? n_h : h;
                     pool_paralelo(d->pool, trazo_mezclar_banda, &tm, n_b);
                 }
                 free(covs);
+                clip_mascara_unref(cm);
                 marcar_sucio(d, area);
                 return 1;
             }
         }
     }
-    // Primer pase: solo segmentos rectos y horizontales o verticales.
+    // Primer pase: solo segmentos rectos (sin curvas).
     if (paralelo) {
         atomic_int valido;
         atomic_init(&valido, 1);
@@ -3025,37 +3933,43 @@ static int trazar_delgado_recto(DispositivoAnacleto *d, Estado *e,
         int n_h = pool_nucleos(d->pool);
         if (n_h > 16) n_h = 16;
         pool_paralelo(d->pool, trazo_validar_franja, &tv, n_h);
-        if (!atomic_load_explicit(&valido, memory_order_relaxed)) return 0;
+        if (!atomic_load_explicit(&valido, memory_order_relaxed)) {
+            clip_mascara_unref(cm);
+            return 0;
+        }
     } else {
         Punto prev = r->seg[0].p0;
         for (size_t i = 0; i < r->n; i++) {
             const Segmento *s = &r->seg[i];
-            if (s->tipo == SEG_CURVA) return 0;
-            if (s->tipo == SEG_MOVER) {
-                prev = s->p0;
-                continue;
+            if (s->tipo == SEG_CURVA && !curva_es_recta(prev, s->p0, s->p1, s->p2)) {
+                clip_mascara_unref(cm);
+                return 0;
             }
-            Punto a = punto_lienzo(ml, prev);
-            Punto b = punto_lienzo(ml, s->p0);
-            if (fabs(a.y - b.y) > 1e-4 && fabs(a.x - b.x) > 1e-4) return 0;
-            prev = s->p0;
+            prev = seg_fin(s);
         }
     }
     // Segundo pase: cada segmento es una banda de grosor w_px centrada en él.
     if (paralelo && h >= 64) {
         float *cov = (float *)a_calloc((size_t)w * (size_t)h, sizeof *cov);
-        if (!cov) return 0;
-        TrazoBanda tb = {cov, dest, paso, w, h, x0, y0, r, ml, mitad, cr, cg, cb, ca};
+        if (!cov) {
+            clip_mascara_unref(cm);
+            return 0;
+        }
+        TrazoBanda tb = {cov, dest, paso, w, h, x0, y0, r, ml, mitad, cr, cg, cb, ca, cm};
         int n_b = pool_nucleos(d->pool);
         if (n_b > 16) n_b = 16;
         if (n_b > h) n_b = h;
         pool_paralelo(d->pool, trazo_banda, &tb, n_b);
         free(cov);
+        clip_mascara_unref(cm);
         marcar_sucio(d, area);
         return 1;
     }
     float *cov = (float *)a_calloc((size_t)w * (size_t)h, sizeof *cov);
-    if (!cov) return 0;
+    if (!cov) {
+        clip_mascara_unref(cm);
+        return 0;
+    }
     Punto prev = r->seg[0].p0;
     for (size_t i = 0; i < r->n; i++) {
         const Segmento *s = &r->seg[i];
@@ -3064,24 +3978,31 @@ static int trazar_delgado_recto(DispositivoAnacleto *d, Estado *e,
             continue;
         }
         Punto a = punto_lienzo(ml, prev);
-        Punto b = punto_lienzo(ml, s->p0);
-        if (fabs(a.y - b.y) <= 1e-4) {
-            acumula_banda(cov, w, h, x0, y0, fmin(a.x, b.x), a.y - mitad,
-                          fmax(a.x, b.x), a.y + mitad);
-        } else {
-            acumula_banda(cov, w, h, x0, y0, a.x - mitad, fmin(a.y, b.y),
-                          a.x + mitad, fmax(a.y, b.y));
-        }
-        prev = s->p0;
+        Punto fin = seg_fin(s);
+        Punto b = punto_lienzo(ml, fin);
+        acumula_segmento_delgado(cov, w, h, x0, y0, a.x, a.y, b.x, b.y, mitad);
+        prev = fin;
     }
     if (ca > 0.0f) {
         for (int py = 0; py < h; py++) {
             const float *fila = cov + (size_t)py * (size_t)w;
             uint8_t *df = dest + (size_t)(y0 + py) * (size_t)paso + (size_t)x0 * 4u;
+            int dy_abs = y0 + py;
+            const uint8_t *m_row = (cm && cm->alfa && dy_abs >= cm->y0 && dy_abs < cm->y0 + cm->h)
+                                       ? cm->alfa + (size_t)(dy_abs - cm->y0) * (size_t)cm->w
+                                       : NULL;
             for (int px = 0; px < w; px++) {
                 float cv = fila[px];
                 if (!(cv > 0.0f)) continue;
-                float a = (cv > 1.0f ? 1.0f : cv) * ca;
+                float ma = 1.0f;
+                if (cm && cm->alfa) {
+                    int dx_abs = x0 + px;
+                    if (!m_row || dx_abs < cm->x0 || dx_abs >= cm->x0 + cm->w) continue;
+                    uint8_t mv = m_row[dx_abs - cm->x0];
+                    if (!mv) continue;
+                    ma = (float)mv * (1.0f / 255.0f);
+                }
+                float a = (cv > 1.0f ? 1.0f : cv) * ca * ma;
                 if (a > 1.0f) a = 1.0f;
                 float ic = 1.0f - a;
                 uint8_t *q = df + (size_t)px * 4u;
@@ -3093,6 +4014,7 @@ static int trazar_delgado_recto(DispositivoAnacleto *d, Estado *e,
         }
     }
     free(cov);
+    clip_mascara_unref(cm);
     marcar_sucio(d, area);
     return 1;
 }
@@ -3396,58 +4318,37 @@ static void trazar(void *base, const RutaContenido *r, Color color, double opaci
     if (d->celda.sin_color_activo) color = d->celda.color_base;
     int en_ko = ko_activo(d);
     if (!en_ko && r->n == 2 && r->seg[0].tipo == SEG_MOVER && r->seg[1].tipo == SEG_LINEA &&
-        r->seg[0].p0.x == r->seg[1].p0.x && r->seg[0].p0.y == r->seg[1].p0.y) {
-        if (extremo != EXTREMO_REDONDO) return;  // ISO 32000-1 §8.4.3.3
-        if (n_guion == 0 && opacidad * color.a >= 0.999 &&
-            d->origen.x == 0.0 && d->origen.y == 0.0 &&
-            lienzo_formato(d->destino) == LIENZO_U8) {
+        n_guion == 0 && opacidad * color.a >= 0.999 &&
+        d->origen.x == 0.0 && d->origen.y == 0.0 &&
+        lienzo_formato(d->destino) == LIENZO_U8) {
+        Punto p0 = punto_lienzo(e->ctm, r->seg[0].p0);
+        Punto p1 = punto_lienzo(e->ctm, r->seg[1].p0);
+        double sdx = p1.x - p0.x, sdy = p1.y - p0.y;
+        double slen2 = sdx * sdx + sdy * sdy;
+        int es_punto = (r->seg[0].p0.x == r->seg[1].p0.x &&
+                        r->seg[0].p0.y == r->seg[1].p0.y);
+        if (es_punto && extremo != EXTREMO_REDONDO) return;  // ISO 32000-1 §8.4.3.3
+        if (extremo == EXTREMO_REDONDO && isfinite(slen2) && slen2 <= 4.0) {
             int lw = lienzo_ancho(d->destino), lh = lienzo_alto(d->destino);
             double esc = matriz_escala(e->ctm);
             double rad = (grosor > 0.0 ? grosor : 1.0) * esc * 0.5;
             if (isfinite(rad) && rad > 0.0 && rad <= 4.0 &&
                 lw > 0 && lh > 0 && lw <= 4096 && lh <= 4096 &&
-                clip_todo_rect_alineado(clip, e->ctm)) {
-                Punto p = punto_lienzo(e->ctm, r->seg[0].p0);
-                if (isfinite(p.x) && isfinite(p.y)) {
-                    Rect cbox = rect_interseca(recorte_operacion(d, e, clip),
-                                               rect_lienzo(d->destino));
-                    if (rect_vacio_p(cbox)) return;
-                    if (d->circ_activo) {
-                        int pa = d->punto_activo;
-                        d->punto_activo = 0;
-                        circ_flush(d);
-                        d->punto_activo = pa;
-                    } else if (d->guion_activo) {
-                        guion_flush(d);
-                    }
-                    d->ult_circ_valido = 0;
-                    Color c = color_con_alfa(color, opacidad);
-                    uint32_t rgba = color_a_rgba8(c);
-                    if (!d->punto_activo || d->punto_destino != d->destino ||
-                        d->punto_rgba != rgba || d->punto_w != lw || d->punto_h != lh ||
-                        d->punto_clip.x0 != cbox.x0 || d->punto_clip.y0 != cbox.y0 ||
-                        d->punto_clip.x1 != cbox.x1 || d->punto_clip.y1 != cbox.y1) {
-                        punto_flush(d);
-                        size_t need = (size_t)lw * (size_t)lh;
-                        if (d->punto_mask_cap < need) {
-                            uint16_t *nm = a_calloc(need, sizeof(uint16_t));
-                            if (!nm) goto trazo_normal;
-                            free(d->punto_mask);
-                            d->punto_mask = nm;
-                            d->punto_mask_cap = need;
-                        }
-                        d->punto_activo = 1;
-                        d->punto_destino = d->destino;
-                        d->punto_rgba = rgba;
-                        d->punto_clip = cbox;
-                        d->punto_w = lw;
-                        d->punto_h = lh;
-                        d->punto_y0 = lh;
-                        d->punto_y1 = -1;
-                    }
+                isfinite(p0.x) && isfinite(p0.y) && isfinite(p1.x) && isfinite(p1.y)) {
+                Rect cbox = rect_interseca(recorte_operacion(d, e, clip),
+                                           rect_lienzo(d->destino));
+                if (rect_vacio_p(cbox)) return;
+                int clip_rect = clip_todo_rect_alineado(clip, e->ctm);
+                Color c = color_con_alfa(color, opacidad);
+                uint32_t rgba = color_a_rgba8(c);
+                int st = punto_asegurar(d, e, clip, lw, lh, rgba, cbox, clip_rect);
+                if (st < 0) return;
+                if (st > 0) {
                     double r2 = rad * rad;
-                    int ix0 = (int)floor(p.x - rad), ix1 = (int)floor(p.x + rad);
-                    int iy0 = (int)floor(p.y - rad), iy1 = (int)floor(p.y + rad);
+                    double minx = fmin(p0.x, p1.x) - rad, maxx = fmax(p0.x, p1.x) + rad;
+                    double miny = fmin(p0.y, p1.y) - rad, maxy = fmax(p0.y, p1.y) + rad;
+                    int ix0 = (int)floor(minx), ix1 = (int)floor(maxx);
+                    int iy0 = (int)floor(miny), iy1 = (int)floor(maxy);
                     int cx0 = (int)floor(cbox.x0), cx1 = (int)ceil(cbox.x1) - 1;
                     int cy0 = (int)floor(cbox.y0), cy1 = (int)ceil(cbox.y1) - 1;
                     if (ix0 < cx0) ix0 = cx0;
@@ -3458,6 +4359,7 @@ static void trazar(void *base, const RutaContenido *r, Color color, double opaci
                     if (iy0 < 0) iy0 = 0;
                     if (ix1 >= lw) ix1 = lw - 1;
                     if (iy1 >= lh) iy1 = lh - 1;
+                    double inv_slen2 = slen2 > 1e-12 ? 1.0 / slen2 : 0.0;
                     for (int iy = iy0; iy <= iy1; iy++) {
                         int clip_y = ((double)iy < cbox.y0 || (double)(iy + 1) > cbox.y1);
                         uint16_t *row = d->punto_mask + (size_t)iy * (size_t)lw;
@@ -3466,31 +4368,27 @@ static void trazar(void *base, const RutaContenido *r, Color color, double opaci
                             int clip_xy = clip_y || ((double)ix < cbox.x0 ||
                                                      (double)(ix + 1) > cbox.x1);
                             uint16_t m = 0;
-                            if (!clip_xy) {
-                                for (int j = 0; j < 4; j++) {
-                                    double dy = (double)iy + ((double)j + 0.5) * 0.25 - p.y;
-                                    double dy2 = dy * dy;
-                                    if (dy2 > r2) continue;
-                                    for (int k = 0; k < 4; k++) {
-                                        double dx = (double)ix + ((double)k + 0.5) * 0.25 - p.x;
-                                        if (dx * dx + dy2 <= r2)
-                                            m |= (uint16_t)(1u << (j * 4 + k));
+                            for (int j = 0; j < 4; j++) {
+                                double sy = (double)iy + ((double)j + 0.5) * 0.25;
+                                if (clip_xy && (sy < cbox.y0 || sy > cbox.y1)) continue;
+                                double dy0 = sy - p0.y;
+                                if (es_punto && dy0 * dy0 > r2) continue;
+                                for (int k = 0; k < 4; k++) {
+                                    double sx = (double)ix + ((double)k + 0.5) * 0.25;
+                                    if (clip_xy && (sx < cbox.x0 || sx > cbox.x1)) continue;
+                                    double d2;
+                                    if (inv_slen2 == 0.0) {
+                                        double dx0 = sx - p0.x;
+                                        d2 = dx0 * dx0 + dy0 * dy0;
+                                    } else {
+                                        double t = ((sx - p0.x) * sdx + dy0 * sdy) * inv_slen2;
+                                        if (t < 0.0) t = 0.0;
+                                        else if (t > 1.0) t = 1.0;
+                                        double qx = sx - (p0.x + t * sdx);
+                                        double qy = sy - (p0.y + t * sdy);
+                                        d2 = qx * qx + qy * qy;
                                     }
-                                }
-                            } else {
-                                for (int j = 0; j < 4; j++) {
-                                    double sy = (double)iy + ((double)j + 0.5) * 0.25;
-                                    if (sy < cbox.y0 || sy > cbox.y1) continue;
-                                    double dy = sy - p.y;
-                                    double dy2 = dy * dy;
-                                    if (dy2 > r2) continue;
-                                    for (int k = 0; k < 4; k++) {
-                                        double sx = (double)ix + ((double)k + 0.5) * 0.25;
-                                        if (sx < cbox.x0 || sx > cbox.x1) continue;
-                                        double dx = sx - p.x;
-                                        if (dx * dx + dy2 <= r2)
-                                            m |= (uint16_t)(1u << (j * 4 + k));
-                                    }
+                                    if (d2 <= r2) m |= (uint16_t)(1u << (j * 4 + k));
                                 }
                             }
                             if (m) {
@@ -3508,9 +4406,9 @@ static void trazar(void *base, const RutaContenido *r, Color color, double opaci
             }
         }
     }
-trazo_normal:
     if (d->circ_activo || d->punto_activo) circ_flush(d);
     d->ult_circ_valido = 0;
+    d->ult_poly_valido = 0;
     double lim_ing = (union_ == UNION_MITER && isfinite(inglete) && inglete > 1.0)
                          ? fmin(inglete, 1000.0)
                          : 1.0;
@@ -3588,19 +4486,27 @@ trazo_normal:
 // escala y traslación) para distinguir en la caché de texturas usos girados,
 // torcidos o volteados, que una textura alineada no puede sustituir.
 static void recortar(void *base, const RutaContenido *r, int regla) {
-    (void)regla;
     DispositivoAnacleto *d = (DispositivoAnacleto *)base;
     if (!d || d->saltar) return;
     d->hay_recorte_forma = 0;
     d->ult_circ_valido = 0;
+    d->ult_poly_valido = 0;
     if (r) {
         Estado *e = estado_actual(d);
+        Matriz ml = matriz_lienzo(d, e);
         double cx, cy, rad;
-        if (ruta_es_circulo(r, matriz_lienzo(d, e), &cx, &cy, &rad)) {
+        if (ruta_es_circulo(r, ml, &cx, &cy, &rad)) {
             d->ult_circ_valido = 1;
             d->ult_circ_cx = cx;
             d->ult_circ_cy = cy;
             d->ult_circ_r = rad;
+        } else if (!subcamino_es_rect_alineado(r->seg, r->n, e->ctm, NULL)) {
+            int nv = ruta_a_poligono(r, ml, d->ult_poly_pts);
+            if (nv >= 3) {
+                d->ult_poly_valido = 1;
+                d->ult_poly_n = nv;
+                d->ult_poly_regla = regla ? REGLA_PAR : REGLA_NO_CERO;
+            }
         }
     }
     if (!r || r->n < 4) return;
@@ -4547,8 +5453,9 @@ static void funcion_eval(const FuncionPdf *f, const double *in, int n_in, double
                 }
             }
             if (n_activos == 0) {
+                // ISO 32000-1 §7.10.2: la primera entrada (i = 0) varía más rápido.
                 size_t indice = 0;
-                for (int i = 0; i < f->n_dim; i++)
+                for (int i = f->n_dim - 1; i >= 0; i--)
                     indice = indice * (size_t)f->tam[i] + (size_t)i0[i];
                 for (int k = 0; k < f->n_salida; k++) {
                     double v = muestra_bits(f, indice * (size_t)f->n_salida + (size_t)k);
@@ -4569,7 +5476,8 @@ static void funcion_eval(const FuncionPdf *f, const double *in, int n_in, double
                         peso *= bit ? fraccion[d_i] : 1.0 - fraccion[d_i];
                     }
                     if (peso == 0.0) continue;
-                    for (int i = 0; i < f->n_dim; i++)
+                    // ISO 32000-1 §7.10.2: la primera entrada (i = 0) varía más rápido.
+                    for (int i = f->n_dim - 1; i >= 0; i--)
                         indice = indice * (size_t)f->tam[i] + (size_t)idx_dim[i];
                     for (int k = 0; k < f->n_salida; k++) {
                         double v = muestra_bits(f, indice * (size_t)f->n_salida + (size_t)k);
@@ -4987,6 +5895,7 @@ static void sombreado_interno(DispositivoAnacleto *d, const Sombreado *s,
     if (d->saltar) return;  // contenido de una textura ya dibujada
     circ_flush(d);
     d->ult_circ_valido = 0;
+    d->ult_poly_valido = 0;
     Estado *e = estado_actual(d);
     if (!d->destino || !d->doc || !s || !s->objeto) return;
     // LienzoSombra no lleva paso de fila: solo vale un lienzo compacto RGBA8.
@@ -5266,6 +6175,7 @@ static void imagen(void *base, const ImagenPintada *im, const Clip *clip) {
     if (d->saltar) return;  // contenido de una textura ya dibujada
     circ_flush(d);
     d->ult_circ_valido = 0;
+    d->ult_poly_valido = 0;
     Estado *e = estado_actual(d);
     if (!d->destino || !im) return;
     int en_ko = ko_activo(d);
@@ -5734,6 +6644,15 @@ static int camino_es_rect_alineado(const RutaContenido *r, Matriz m) {
 static int clip_todo_rect_alineado(const Clip *clip, Matriz m) {
     if (!clip || !clip->recortes) return 1;
     for (size_t i = 0; i < clip->n; i++) {
+        const RutaContenido *cr = clip->recortes[i].ruta;
+        if (cr && (!rect_finito(cr->caja) || !camino_es_rect_alineado(cr, m))) return 0;
+    }
+    return 1;
+}
+
+static int clip_anteriores_rect_alineado(const Clip *clip, Matriz m) {
+    if (!clip || !clip->recortes || clip->n <= 1) return 1;
+    for (size_t i = 0; i + 1 < clip->n; i++) {
         const RutaContenido *cr = clip->recortes[i].ruta;
         if (cr && (!rect_finito(cr->caja) || !camino_es_rect_alineado(cr, m))) return 0;
     }
@@ -8005,6 +8924,7 @@ static void dispositivo_rellenar_patron(void *ctx, const RutaContenido *r, int r
     if (d->saltar) return;  // contenido de una textura ya dibujada
     circ_flush(d);
     d->ult_circ_valido = 0;
+    d->ult_poly_valido = 0;
     Estado *e = estado_actual(d);
     if (!d->destino || !r || !patron) return;
     Rect area = rect_interseca(caja_transformada(r->caja, e->ctm),
@@ -8515,6 +9435,7 @@ static void grupo_inicio(void *base, const Grupo *grupo) {
     d->sig_knockout = 0;
     circ_flush(d);
     d->ult_circ_valido = 0;
+    d->ult_poly_valido = 0;
 
     // Dentro de una textura reutilizada no se dibuja nada: solo se guarda el
     // estado (para que lo que el contenido cambie no salga del grupo) y se
@@ -8609,6 +9530,7 @@ static void grupo_inicio(void *base, const Grupo *grupo) {
             int area_w = pixeles_de(area.x1 - area.x0);
             int area_h = pixeles_de(area.y1 - area.y0);
             if (cbw <= 1024 && cbh <= 1024 &&
+                (fabs(mt.b) > 1e-6 || fabs(mt.c) > 1e-6) &&
                 (int64_t)cbw * cbh <= 16 * (int64_t)(area_w + 64) * (area_h + 64) &&
                 matriz_inversa_d(grupo->ctm_local, &inv_local)) {
                 sin_rotar = 1;
@@ -8778,6 +9700,7 @@ static void grupo_fin(void *base) {
     if (d->n_grupos == 0) return;
     circ_flush(d);
     d->ult_circ_valido = 0;
+    d->ult_poly_valido = 0;
     GrupoTrans g = d->grupos[--d->n_grupos];
     if (g.saltado) {
         if (g.textura) {
@@ -8979,6 +9902,7 @@ static void trazar_ctm(void *base, const RutaContenido *r, Color color,
     }
     circ_flush(d);
     d->ult_circ_valido = 0;
+    d->ult_poly_valido = 0;
     int en_ko = ko_activo(d);
     int clip_rect = clip_todo_rect_alineado(clip, e->ctm);
     double esc_max = fmax(hypot(ctm.a, ctm.b), hypot(ctm.c, ctm.d)) * matriz_escala(e->ctm);
@@ -9043,6 +9967,152 @@ static void dispositivo_grupo_knockout_cb(void *base, int k) {
     dispositivo_siguiente_grupo_knockout((DispositivoAnacleto *)base, k);
 }
 
+static void dispositivo_trazar_patron(void *base, const RutaContenido *r,
+                                      const PatronRelleno *patron,
+                                      double opacidad, double grosor_u,
+                                      int extremo, int union_, double inglete,
+                                      const double *guion_u, int n_guion,
+                                      double fase_u, Matriz ctm,
+                                      const Clip *clip) {
+    DispositivoAnacleto *d = (DispositivoAnacleto *)base;
+    if (!d || d->saltar || !d->destino || !r || !patron || !patron->objeto) return;
+    if (pdf_num(pdf_dict_get(patron->objeto, "PatternType"), 1) != 2.0) return;
+    const PdfObj *sh = pdf_dict_get(patron->objeto, "Shading");
+    if (!sh) return;
+    circ_flush(d);
+    d->ult_circ_valido = 0;
+    d->ult_poly_valido = 0;
+    Estado *e = estado_actual(d);
+    double n1 = hypot(ctm.a, ctm.b), n2 = hypot(ctm.c, ctm.d);
+    double lim_ing = (union_ == UNION_MITER && isfinite(inglete) && inglete > 1.0)
+                         ? fmin(inglete, 1000.0)
+                         : 1.0;
+    double margen = grosor_u * fmax(n1, n2) * 0.5 * lim_ing + 2.0;
+    Rect caja = caja_transformada(r->caja, e->ctm);
+    if (rect_vacio_p(caja)) return;
+    caja = (Rect){caja.x0 - margen, caja.y0 - margen, caja.x1 + margen, caja.y1 + margen};
+    Rect area = rect_interseca(caja, recorte_operacion(d, e, clip));
+    if (rect_vacio_p(area)) return;
+
+    Rect dst_area = rect_pixeles(rect_interseca(
+        rect_trasladar(area, -d->origen.x, -d->origen.y), rect_lienzo(d->destino)));
+    if (rect_vacio_p(dst_area)) return;
+    int tx = (int)dst_area.x0, ty = (int)dst_area.y0;
+    int tw = pixeles_de(dst_area.x1 - dst_area.x0);
+    int th = pixeles_de(dst_area.y1 - dst_area.y0);
+    if (tw <= 0 || th <= 0 || (int64_t)tw * th > 16777216) return;
+
+    Lienzo *mask = lienzo_nuevo(tw, th);
+    Lienzo *sh_l = lienzo_nuevo(tw, th);
+    if (!mask || !sh_l) {
+        lienzo_libre(mask);
+        lienzo_libre(sh_l);
+        return;
+    }
+
+    Lienzo *dest_ant = d->destino;
+    Punto orig_ant = d->origen;
+    Rect sucio_ant = d->sucio;
+    Pintor *pincel_ant = d->pincel;
+    Lienzo *pl_ant = d->pincel_lienzo;
+    Rect clip_ant = e->clip;
+    Matriz ctm_ant = e->ctm;
+    Punto orig_tmp = {orig_ant.x + (double)tx, orig_ant.y + (double)ty};
+    Rect clip_tmp = rect_trasladar((Rect){0, 0, (double)tw, (double)th},
+                                   orig_tmp.x, orig_tmp.y);
+
+    // 1. Render stroke alpha mask onto `mask`.
+    d->destino = mask;
+    d->origen = orig_tmp;
+    d->sucio = rect_vacio();
+    d->pincel = NULL;
+    d->pincel_lienzo = NULL;
+    e->clip = clip_tmp;
+    int deforme = (n1 > 0.0 && n2 > 0.0) &&
+                  (fabs(ctm.a * ctm.c + ctm.b * ctm.d) > 1e-4 * n1 * n2 ||
+                   fabs(n1 - n2) > 1e-4 * fmax(n1, n2));
+    if (deforme) {
+        trazar_ctm(d, r, (Color){1, 1, 1, 1}, 1.0, grosor_u, extremo, union_,
+                   inglete, guion_u, n_guion, fase_u, ctm, clip);
+    } else {
+        double sc = sqrt(fabs(ctm.a * ctm.d - ctm.b * ctm.c));
+        if (!isfinite(sc) || !(sc > 0.0)) sc = 1.0;
+        double g_esc[16];
+        const double *gp = n_guion > 0 ? guion_u : NULL;
+        double fase = fase_u;
+        if (gp && sc != 1.0) {
+            int ng = n_guion < 16 ? n_guion : 16;
+            for (int gi = 0; gi < ng; gi++) g_esc[gi] = guion_u[gi] * sc;
+            gp = g_esc;
+            fase *= sc;
+        }
+        trazar(d, r, (Color){1, 1, 1, 1}, 1.0, grosor_u * sc, extremo, union_,
+               inglete, gp, n_guion, fase, clip);
+    }
+    circ_flush(d);
+    if (d->pincel) pintor_libre(d->pincel);
+
+    // 2. Render shading pattern onto `sh_l` using the pattern-space CTM
+    //    (d->estado[0].ctm, ISO 32000-1 §8.7.3.1), unaffected by stroke `cm`.
+    d->destino = sh_l;
+    d->origen = orig_tmp;
+    d->sucio = rect_vacio();
+    d->pincel = NULL;
+    d->pincel_lienzo = NULL;
+    e->clip = clip_tmp;
+    e->ctm = d->estado[0].ctm;
+    Sombreado so = {sh, patron->matriz};
+    sombreado_interno(d, &so, NULL, 1);
+    circ_flush(d);
+    if (d->pincel) pintor_libre(d->pincel);
+
+    d->destino = dest_ant;
+    d->origen = orig_ant;
+    d->sucio = sucio_ant;
+    d->pincel = pincel_ant;
+    d->pincel_lienzo = pl_ant;
+    e->clip = clip_ant;
+    e->ctm = ctm_ant;
+
+    // 3. Composite shading masked by stroke alpha onto destination.
+    float op = (float)(opacidad < 0.0 ? 0.0 : (opacidad > 1.0 ? 1.0 : opacidad));
+    if (op > 0.0f && lienzo_formato(dest_ant) == LIENZO_U8 &&
+        lienzo_formato(mask) == LIENZO_U8 && lienzo_formato(sh_l) == LIENZO_U8) {
+        uint8_t *dst = lienzo_datos(dest_ant);
+        int dp = lienzo_paso(dest_ant);
+        const uint8_t *mb = lienzo_datos_const(mask);
+        int mp = lienzo_paso(mask);
+        const uint8_t *sb = lienzo_datos_const(sh_l);
+        int sp = lienzo_paso(sh_l);
+        for (int y = 0; y < th; y++) {
+            uint8_t *dr = dst + (size_t)(ty + y) * (size_t)dp + (size_t)tx * 4u;
+            const uint8_t *mr = mb + (size_t)y * (size_t)mp;
+            const uint8_t *sr = sb + (size_t)y * (size_t)sp;
+            for (int x = 0; x < tw; x++) {
+                uint8_t ma = mr[x * 4 + 3];
+                if (!ma) continue;
+                uint8_t sa = sr[x * 4 + 3];
+                if (!sa) continue;
+                float f = ((float)ma * (1.0f / 255.0f)) * op;
+                float src_a = ((float)sa * (1.0f / 255.0f)) * f;
+                float ic = 1.0f - src_a;
+                uint8_t *q = dr + (size_t)x * 4u;
+                float ro = (float)sr[x * 4 + 0] * f + ic * (float)q[0] + 0.5f;
+                float go = (float)sr[x * 4 + 1] * f + ic * (float)q[1] + 0.5f;
+                float bo = (float)sr[x * 4 + 2] * f + ic * (float)q[2] + 0.5f;
+                float ao = src_a * 255.0f + ic * (float)q[3] + 0.5f;
+                q[0] = (uint8_t)(ro > 255.0f ? 255.0f : ro);
+                q[1] = (uint8_t)(go > 255.0f ? 255.0f : go);
+                q[2] = (uint8_t)(bo > 255.0f ? 255.0f : bo);
+                q[3] = (uint8_t)(ao > 255.0f ? 255.0f : ao);
+            }
+        }
+        marcar_sucio(d, area);
+    }
+    lienzo_libre(mask);
+    lienzo_libre(sh_l);
+}
+
 static const Dispositivo VTABLE = {
     .rellenar = rellenar,
     .trazar = trazar,
@@ -9057,6 +10127,7 @@ static const Dispositivo VTABLE = {
     .escala_dispositivo = dispositivo_escala,
     .grupo_knockout = dispositivo_grupo_knockout_cb,
     .trazar_ctm = trazar_ctm,
+    .trazar_patron = dispositivo_trazar_patron,
 };
 
 Dispositivo *dispositivo_nuevo(Lienzo *lienzo, Pool *pool) {
@@ -9086,8 +10157,10 @@ void dispositivo_reiniciar(Dispositivo *base, Lienzo *lienzo) {
     // anterior (aún vivo) y reinicia su estado.
     circ_flush(d);
     d->circ_activo = 0;
+    d->circ_es_poly = 0;
     d->circ_destino = NULL;
     d->ult_circ_valido = 0;
+    d->ult_poly_valido = 0;
     d->hay_recorte_forma = 0;
     d->sig_knockout = 0;
     clip_mascara_unref(d->clip_mask);
@@ -9142,8 +10215,16 @@ void dispositivo_libre(Dispositivo *base) {
     circ_flush(d);
     free(d->circ_l);
     free(d->circ_r);
+    free(d->poly_n);
+    free(d->poly_x0);
+    free(d->poly_x1);
+    free(d->poly_cn);
+    free(d->poly_cx);
+    free(d->poly_cd);
     free(d->circ_acc);
     free(d->guion_acc);
+    clip_mascara_unref(d->punto_clip_mask);
+    d->punto_clip_mask = NULL;
     free(d->punto_mask);
     clip_mascara_unref(d->clip_mask);
     d->clip_mask = NULL;

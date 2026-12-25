@@ -18,6 +18,8 @@ final class Jpeg {
     private int $eob = 0;
 
     private bool $octavo = false;      // solo la media de cada bloque de 8x8
+    private ?Bloste $nat = null;       // quien hace los barridos, si está
+    private array $cru = [];           // las tablas de Huffman tal como vienen, para él
 
     /**
      * Con $octavo, la imagen a un octavo de su tamaño: el primer coeficiente de cada bloque es su media, y los demás no se miran.
@@ -29,9 +31,16 @@ final class Jpeg {
         return $j->todo($s, $transform);
     }
 
+    /** Lo mismo, pero lo largo lo hace Bloste, que se queda con la imagen: en vez de los datos, dónde están. Null si no puede. */
+    public static function nativo(Bloste $b, string $s, ?int $transform, bool $octavo): ?array {
+        $j = new self();
+        $j->octavo = $octavo; $j->nat = $b;
+        return $j->todo($s, $transform);
+    }
+
     private function u16(int $o): int { return (ord($this->s[$o] ?? "\0") << 8) | ord($this->s[$o + 1] ?? "\0"); }
 
-    private function todo(string $s, ?int $transform): array {
+    private function todo(string $s, ?int $transform): ?array {
         $this->s = $s;
         $this->n = strlen($s);
         $p = 0;
@@ -63,7 +72,8 @@ final class Jpeg {
                         $b = ord($s[$q++]);
                         $cu = array_values(unpack('C16', substr($s, $q, 16)));
                         $q += 16;
-                        $t = $this->huffman($cu, substr($s, $q, array_sum($cu)));
+                        if ($this->nat !== null) $this->cru[$b >> 4 ? 1 : 0][$b & 15] = str_pad(substr($s, $q - 16, 16 + min(256, array_sum($cu))), 272, "\0");
+                        $t = $this->nat !== null ? [[], []] : $this->huffman($cu, substr($s, $q, array_sum($cu)));
                         $q += array_sum($cu);
                         if ($b >> 4) $this->hac[$b & 15] = $t; else $this->hdc[$b & 15] = $t;
                     }
@@ -97,6 +107,11 @@ final class Jpeg {
                     }
                     unset($c);
                     $this->comp[0]['hm'] = $hm; $this->comp[0]['vm'] = $vm;
+                    if ($this->nat !== null) {
+                        $w8 = $this->octavo ? ($this->w + 7) >> 3 : $this->w; $h8 = $this->octavo ? ($this->h + 7) >> 3 : $this->h;
+                        if (!$this->nat->cabe($w8 * $h8 * $this->nc) || $this->w * $this->h > 100000000) return null;
+                        $this->nat->jpegAbre($s, $this->comp, $this->prog, $this->octavo, $this->w, $this->h);
+                    }
                     break;
                 case $m >= 0xc3 && $m <= 0xcf && $m !== 0xc8 && $m !== 0xcc:
                     throw new RuntimeException('JPEG: proceso no soportado (sin pérdida o aritmético)');
@@ -108,7 +123,8 @@ final class Jpeg {
                         $id = ord($s[$q++] ?? "\0"); $t = ord($s[$q++] ?? "\0");
                         foreach ($this->comp as $j => $c) if ($c['id'] === $id) { $cs[] = [$j, $t >> 4, $t & 15]; break; }
                     }
-                    $ss = ord($s[$q] ?? "\0"); $se = min(63, ord($s[$q + 1] ?? "\x3f")); $a = ord($s[$q + 2] ?? "\0");
+                    $cs = array_slice($cs, 0, 4);          // más no puede haber
+                    $ss = min(63, ord($s[$q] ?? "\0")); $se = min(63, ord($s[$q + 1] ?? "\x3f")); $a = ord($s[$q + 2] ?? "\0");
                     $this->p = $p; $this->ac = 0; $this->nb = 0; $this->eob = 0;
                     if ($cs && !($this->octavo && $this->prog && $ss > 0)) $this->barrido($cs, $ss, $this->prog ? $se : 63, $a >> 4, $a & 15);
                     $hubo = true;
@@ -117,6 +133,11 @@ final class Jpeg {
             }
         }
         if (!$hubo) throw new RuntimeException('JPEG sin imagen');
+        if ($this->nat !== null) {
+            $w = $this->octavo ? ($this->w + 7) >> 3 : $this->w; $h = $this->octavo ? ($this->h + 7) >> 3 : $this->h; $e = $this->octavo ? 8 : 1;
+            $d = $this->nat->jpegSalida($w * $h * $this->nc, $this->enYcc($transform), $this->comp[0]['hm'], $this->comp[0]['vm']);
+            return $d < 0 ? null : [$d, $w, $h, $this->nc, $this->w / $e, $this->h / $e];
+        }
         if ($this->octavo) return [$this->salidaOctavo($transform), ($this->w + 7) >> 3, ($this->h + 7) >> 3, $this->nc, $this->w / 8, $this->h / 8];
         return [$this->salida($transform), $this->w, $this->h, $this->nc, (float)$this->w, (float)$this->h];
     }
@@ -173,6 +194,7 @@ final class Jpeg {
 
     private function valor(int $t): int {
         if ($t === 0) return 0;
+        if ($t > 16) throw new RuntimeException('JPEG: coeficiente imposible');
         $v = $this->bits($t);
         return $v < (1 << ($t - 1)) ? $v - (1 << $t) + 1 : $v;
     }
@@ -190,7 +212,16 @@ final class Jpeg {
         }
     }
 
+    /** Una tabla de cuantización, en orden natural. */
+    private function natural(int $q): array { $o = []; for ($i = 0; $i < 64; $i++) $o[] = $this->q[$q][$i] ?? 1; return $o; }
+
     private function barrido(array $cs, int $ss, int $se, int $ah, int $al): void {
+        if ($this->nat !== null) {
+            $z = str_repeat("\0", 272); $x = '';
+            foreach ($cs as [$j, $td, $ta]) $x .= pack('q65', $j, ...$this->natural($this->comp[$j]['q'])) . ($this->cru[0][$td] ?? $z) . ($this->cru[1][$ta] ?? $z);
+            $this->p = $this->nat->jpegBarrido($this->p, count($cs), $ss, $se, $ah, $al, $this->dri, $x);
+            return;
+        }
         if ($this->octavo) { $this->barridoOctavo($cs, $ah, $al); return; }
         $dc = array_fill(0, 4, 0);
         $n = 0;

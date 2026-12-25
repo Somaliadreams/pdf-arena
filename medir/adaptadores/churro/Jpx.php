@@ -375,12 +375,12 @@ final class Jpx {
     private function nucleo(int $nSal): ?string {
         if (!Maquina::disponible()) return null;
         static $bin = null;
-        try { $bin ??= Maquina::compilar(file_get_contents(__DIR__ . '/Jpx.masa'), 'entrada'); } catch (RuntimeException) { return null; }
+        try { $bin ??= Maquina::programa('jpx', 'Jpx'); } catch (RuntimeException) { return null; }
         $o = pack('q10', Paralelo::nucleos(), count($this->blq), count($this->seg), count($this->ban), count($this->tco), count($this->tec), count($this->can), $this->nDat, $this->nCoef, $nSal);
         $q = [$o];
         foreach ([$this->blq, $this->seg, $this->tco, $this->tec, $this->can] as $t) foreach (array_chunk($t, 4096) as $c) $q[] = pack('q*', ...array_merge(...$c));
         foreach (array_chunk($this->ban, 4096) as $c) $q[] = pack('e*', ...$c);
-        $s = Maquina::correr($bin, implode('', $q) . implode('', $this->dat));
+        $s = Maquina::correr($bin[0], implode('', $q) . implode('', $this->dat), $bin[1]);
         return $s !== null && strlen($s) === $nSal ? $s : null;
     }
 

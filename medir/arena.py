@@ -202,6 +202,7 @@ def comando(lector, fichero, prefijo, paginas):
         php = php_bin()
         return [php, '-d', 'memory_limit=-1', '-d', 'opcache.enable_cli=1', '-d', 'opcache.jit=tracing',
                 '-d', 'opcache.jit_buffer_size=128M',
+                '-d', 'churro.compilado=' + os.path.join(BIN, 'churro'),
                 # que el JIT espere a que algo se repita de verdad: en una página ligera, estudiarla tarda más que pintarla
                 *(x for k in ('loop', 'func', 'return', 'side_exit') for x in ('-d', 'opcache.jit_hot_%s=255' % k)),
                 os.path.join(ADAPT, 'churro', 'churro.php'),
@@ -561,6 +562,11 @@ def compilar(_args):
     # (o el de JAVA_HOME) y deja en BIN el lanzador del adaptador, con las rutas de PHP y de Java.
     trabajos.append(('lectorjavaphpero', ['env', f'LECTORJAVAPHPERO_PHP={php_bin() or "php"}', 'sh', os.path.join(ADAPT, 'lectorjavaphpero', 'compilar.sh'),
                                  os.path.join(BIN, 'lectorjavaphpero')]))
+    # Churro: su motor nativo lo compila él mismo, con su compilador en PHP, una vez en cada máquina. Sin este paso funciona
+    # igual, pero lo vuelve a compilar cada vez que arranca.
+    if php_bin():
+        trabajos.append(('churro', [php_bin(), '-d', 'memory_limit=-1', '-d', 'churro.compilado=' + os.path.join(BIN, 'churro'),
+                                    os.path.join(ADAPT, 'churro', 'churro.php'), '--instalar']))
     for nombre, cmd in trabajos:
         r = subprocess.run(cmd, capture_output=True, text=True)
         print(f'{nombre}: {"ok" if r.returncode == 0 else "ERROR"}')

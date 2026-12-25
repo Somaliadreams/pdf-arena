@@ -24,6 +24,8 @@ final class Pdf {
     public int $aperturas = 0;
     private ?Cifrado $cif = null;
     private array $enCurso = [];      // objetos que se están cargando: una referencia a uno de ellos es un ciclo
+    private ?Bloste $nat = null;     // quien puede quedarse con lo que sale del último filtro: ver decodificar
+    public int $enNat = -1, $enLargo = 0;
     public ?array $jpeg = null;       // [ancho, alto, componentes] del último JPEG decodificado
 
     private bool $enGlobales = false;
@@ -493,7 +495,7 @@ final class Pdf {
     }
 
     // ------------------------------------------------------------------ filtros
-    private function filtros(Stm $s): array {
+    public function filtros(Stm $s): array {
         $f = $this->res($s->d['Filter'] ?? ($s->mem !== null ? $s->d['F'] ?? null : null));
         $dp = $this->res($s->d['DecodeParms'] ?? $s->d['DP'] ?? null);
         if ($f === null) return [];
@@ -507,9 +509,14 @@ final class Pdf {
         return $o;
     }
 
-    public function decodificar(Stm $s): string {
+    /** Los datos sin sus filtros. Con $nat, puede quedarse él con ellos: entonces no se devuelve nada, $enNat dice dónde están y $enLargo, cuántos son. */
+    public function decodificar(Stm $s, ?Bloste $nat = null): string {
         $raw = $this->crudo($s);
-        foreach ($this->filtros($s) as [$nom, $par]) $raw = $this->filtro((string)$nom, $par, $raw, $s);
+        $fl = $this->filtros($s); $this->enNat = -1;
+        foreach ($fl as $i => [$nom, $par]) {
+            $this->nat = $i === count($fl) - 1 ? $nat : null;
+            try { $raw = $this->filtro((string)$nom, $par, $raw, $s); } finally { $this->nat = null; }
+        }
         return $raw;
     }
 
@@ -543,6 +550,11 @@ final class Pdf {
                 return Filtros::ccitt($raw, array_map(fn($v) => $this->res($v), $par));
             case 'DCTDecode': case 'DCT':
                 $t = $this->res($par['ColorTransform'] ?? null);
+                if ($this->nat !== null && ($j = Jpeg::nativo($this->nat, $raw, is_int($t) ? $t : null, $this->octavo)) !== null) {
+                    [$this->enNat, $w, $h, $nc, $rw, $rh] = $j;
+                    $this->jpeg = [$w, $h, $nc, $rw, $rh]; $this->enLargo = $w * $h * $nc;
+                    return '';
+                }
                 [$d, $w, $h, $nc, $rw, $rh] = Jpeg::decodificar($raw, is_int($t) ? $t : null, $this->octavo);
                 $this->jpeg = [$w, $h, $nc, $rw, $rh];
                 return $d;
@@ -584,6 +596,10 @@ final class Pdf {
         $bpp = max(1, intdiv($colores * $bits + 7, 8));
         $fila = intdiv($cols * $colores * $bits + 7, 8);
         $n = intdiv(strlen($d), $fila + 1);
+        if ($this->nat !== null && $n > 0 && $fila >= $bpp && $this->nat->cabe(2 * strlen($d) + $fila)) {
+            $this->enNat = $this->nat->sinFiltro($d, $fila, $bpp, $n); $this->enLargo = $n * $fila;
+            return '';
+        }
         $o = '';
         $prev = str_repeat("\0", $fila);
         for ($r = 0; $r < $n; $r++) {

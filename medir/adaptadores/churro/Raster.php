@@ -29,6 +29,9 @@ final class Capa {
         }
     }
 
+    /** Un lienzo del núcleo que no es la página. */
+    public static function lienzo(Bloste $b, int $w, int $h): self { $o = new self(0, 0, 0, 0); $o->w = $w; $o->h = $h; $o->nat = $b; return $o; }
+
     /** De una capa pintada k veces más grande, a su tamaño. */
     public function reduce(int $k): void {
         $w = intdiv($this->w, $k); $h = intdiv($this->h, $k);
@@ -48,6 +51,7 @@ final class Capa {
     /** Lo que hace falta ahora no lo sabe hacer el núcleo nativo: se trae lo pintado y se sigue en PHP. */
     public function traer(): void {
         if ($this->nat === null) return;
+        if ($this->nat->abiertas > 0) throw new SinCapas('capas abiertas');          // a medio pintar no se puede traer
         [$this->R, $this->G, $this->B] = $this->nat->imagen($this->w, $this->h);
         $this->A = array_fill(0, $this->w * $this->h, 1.0);
         $this->nat = null;
@@ -172,10 +176,18 @@ final class Raster {
         $bw = $ix1 - $ix0;
         $bh = $iy1 - $iy0;
         if ($L->nat !== null) {
+            if (($bm !== 'Normal' || $sm !== null || is_object($pintor)) && Bloste::sirve($sm)) {
+                $caja = [$ix0, $iy0, $ix1, $iy1]; $n = $L->nat;
+                $t = is_object($pintor) ? Bloste::textura($pintor, $bw * $bh) : null;
+                $n->conCapa($caja, $bm, $sm, $alpha, fn($al) => $t !== null ? $n->ponTextura($e, $eo, $t, $al, $rc, $caja) : $n->rellenar($e, $eo, $pintor, $al, $rc, null, $caja));
+                return;
+            }
+            $sm = $L->nat->valores($sm);
             if ($bm === 'Normal') { $L->nat->rellenar($e, $eo, $pintor, $alpha, $rc, $sm, [$ix0, $iy0, $ix1, $iy1]); return; }
             $L->traer();
         }
         $rc->listo();
+        if ($sm !== null && $sm[4] === null) $sm = Interp::$nucleo->valores($sm);
         // Con muchísimas aristas, los solapes se tratan como al azar (ver barrer)
         $contar = !$eo && count($e) > 40000;
         [$a, $rmin, $rmax, $cn] = self::acumular($e, $ix0, $iy0, $bw, $bh, $contar);

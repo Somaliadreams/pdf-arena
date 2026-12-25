@@ -520,6 +520,27 @@ El usuario pidió revisar la web como revisamos el código. Cuatro revisiones en
 - **El historial** se recalcula con las reglas de hoy, así que también lo mueven los cambios de la arena (las figuras sueltas bajaron a reader-core 0.4.0 de 98 a 69 % antes de que su 0.5.1 lo arreglara).
 - `test_web.py` ya encontró uno al estrenarse: a 390 px, el menú de idiomas se salía 4-9 px de la pantalla.
 
+## PDFs de internet (25-12-2026)
+
+El usuario pidió endurecer la arena, «pero no más difícil sin sentido, de manera que gastando más tokens puedan volver a subir al 100 %, sino más difícil en el sentido de que los lectores sean mejores en general, no solo mejores haciendo nuestros monstruos».
+
+**Lo que se vio antes de cambiar nada:**
+
+- **Dibujar bien, ya saben casi todos.** Con otras páginas de los PDFs de pdf.js (88 documentos, 203 páginas), los primeros seguían en el 100 %. Con 465 PDFs de internet al azar (1.167 páginas), los buenos quedaron entre el 98 y el 99,8 %, a la altura de MuPDF (99,5) y PDFium (99,6). Los que sacan buena nota en PDFs reales no se habían aprendido el corpus.
+- **Ir fluido, no tanto.** Con cinco documentos normales y cien páginas seguidas de cada uno, la mediana era de 2,3-2,4 ms en MuPDF, PDFium y PDFKit, 4-6 en Sangría, reader-core y H1st0ry, y 9-14 en KriptaPDF, goPDF, COBOL PDF y Solstice, con casi la mitad de las páginas por encima de 16 ms en estos tres. En nuestra Interactividad era al revés: los maduros, abajo del todo. El pergamino y el abismo se podían estudiar, y se habían estudiado.
+
+**Lo que se hizo**: mil PDFs de una colección pública (CC-MAIN-2021-31-PDF-UNTRUNCATED: ocho millones que Common Crawl encontró en la web), sorteados con una semilla publicada. Suman páginas a PDFs reales y dan el 75 % de la Interactividad.
+
+- **La lista, pública y fija.** La primera idea era una muestra secreta y distinta en cada ronda; el usuario no quiso «PDFs privados que nadie puede evaluar». Con mil documentos cualesquiera, estudiárselos es aprender a abrir PDFs, y siempre se puede sacar otra muestra con otra semilla para ver si alguien va mejor en la nuestra que en la otra.
+- **La nota de velocidad es relativa** al maduro más rápido en esa misma página, no a un presupuesto fijo: en internet hay páginas de 1 ms y de 1 s. Un 1 es ir el doble de rápido que él, o no pasar de 8 ms (un fotograma a 120 Hz); un 0, veinte veces más lento que eso. La mitad de cada prueba es la media del 10 % de páginas en que peor va cada uno: lo que molesta al leer es el tirón.
+- **Una página mal dibujada vale cero en velocidad**, como en el resto de la Interactividad.
+- **Encerrados**: son PDFs de desconocidos y lectores jóvenes, así que se abren sin red y sin escribir fuera de las carpetas temporales (`sandbox-exec`). Churro necesitó una excepción: PHP crea un cerrojo en `/tmp`.
+- De los 1.000 PDFs, 996 los abren al menos tres jueces; de sus 2.596 páginas (primera, segunda, la del medio y última) coincidían los jueces en 2.452 y se juzgan 2.432.
+- **Las 20 páginas quitadas a mano, con su motivo en `EXCLUIDAS`**: once de líneas finas, ocho de CMYK sin perfil y una de tiras de imagen con el borde a medio píxel, los mismos motivos que en `reales.py`. Salieron de mirar a ojo las cuarenta en las que más lectores buenos fallaban o coincidían contra los jueces (en una eran veinte contra tres). `internet.py excluir` las quita de lo ya medido sin repetir nada. Las demás son fallos de verdad: texto sin fuente incrustada que no se dibuja, letras cambiadas, `/Matte` sin deshacer (también PDFKit), JBIG2 mal leído, sombras que faltan. Poppler pierde la negrita de las fuentes sin incrustar; es la biblioteca oficial, no el adaptador.
+- **Tras quitarlas, siete lectores dibujan bien todas**: MuPDF, SumatraPDF, Legio, El Puntillista, Sangría, H1st0ry y Darkline. Los tres últimos son motores propios.
+- **La clasificación, antes y después** (mismas mediciones en todo lo demás): H1st0ry pasa de 2.º a 1.º (99,3 → 96,1), Sangría de 8.º a 2.º (93,7 → 94,3) y KriptaPDF de 1.º a 3.º (99,5 → 93,6). Bajan sobre todo Churro (95,2 → 84,1), Solstice (98,8 → 89,1), Parrocha, BoquitaPDF y COBOL PDF, que tardan en los documentos normales, y suben un par de puntos LaminaPDF, Quijote, MuPDF y PDFium. En Interactividad gana LaminaPDF, con un 87 %: nadie llega al tope.
+- Thorpedf se midió dos veces: durante la primera, otra tarea cargó el Mac once segundos. Cuenta la segunda.
+
 ## El árbol genealógico (25-12-2026)
 
 Idea del usuario: una sección que enseñe quién hereda de quién. Cada parentesco se comprobó en el código de la versión medida (dependencias, `NOTICE`, créditos), no en nuestras notas, y enlaza a su prueba.

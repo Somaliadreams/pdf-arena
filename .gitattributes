@@ -8,6 +8,7 @@ medir/conformidad.jsonl     merge=union
 medir/interactividad.jsonl  merge=union
 medir/reales.jsonl          merge=union
 medir/paginas_corrientes.jsonl merge=union
+medir/internet.jsonl        merge=union
 
 # Ficheros generados: no se fusionan, se regeneran. En un conflicto se conserva el nuestro (merge=ours)
 # y luego se rehace con `arena.py web` / `tabla` (y los arneses `*.py web`).
@@ -27,6 +28,7 @@ docs/_headers          merge=ours
 docs/404.html          merge=ours
 docs/*/404.html        merge=ours
 medir/reales_corpus.json merge=ours
+medir/internet_corpus.json merge=ours
 docs/sitemap.xml       merge=ours
 docs/index.html        merge=ours
 docs/*/index.html      merge=ours

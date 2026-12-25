@@ -933,24 +933,26 @@ function seccionReales() {
       <th scope="row" class="izq lector fija">${conAutor(l)}${V.jueces.includes(l.id) ? ` <span class="est-badge juez">${t('realJuez')}</span>` : ''}</th>
       <td class="bien">${coma(100 * b.media, 1)} %</td>
       <td class="centro">${b.bien}/${b.tot}</td>
+      <td class="centro">${r.pdfjs.join('/')}</td>
+      <td class="centro">${r.internet.join('/')}</td>
       ${num(c.mal)}${num(c.blanco)}${num(c.error)}${num((c.cierre || 0) + (c.cuelgue || 0))}
     </tr>`;
   }).join('');
   const clases = { mal: 'realMal', blanco: 'realBlanco', error: 'realError', cierre: 'realCae', cuelgue: 'realCae' };
   const fallos = ordenados.map(l => {
-    const f = V.resultados[l.id].fallos, grupos = {};
+    const r = V.resultados[l.id], f = { ...r.fallos, ...r.fallos_internet }, grupos = {};
     Object.keys(f).forEach(n => { (grupos[clases[f[n]]] = grupos[clases[f[n]]] || []).push(n); });
     if (!Object.keys(grupos).length) return '';
     return `<details class="real-fallos"><summary>${esc(l.nombre)} <span class="lim">${Object.keys(f).length}</span></summary>
       ${Object.keys(grupos).map(g => `<p><strong>${t(g)}</strong> (${grupos[g].length}): ${grupos[g].map(n =>
-        `<a href="${esc(V.fichero + encodeURIComponent(n))}.pdf">${esc(n)}</a>`).join(', ')}</p>`).join('')}
+        n in r.fallos ? `<a href="${esc(V.fichero + encodeURIComponent(n))}.pdf">${esc(n)}</a>` : esc(n.replace('|', ':'))).join(', ')}</p>`).join('')}
     </details>`;
   }).join('');
   return `
     <h1>${t('navReales')}</h1>
     <p class="meta">${esc(V.generado)} · ${esc(V.maquina)}</p>
     <div class="entrada">
-      <p>${t('realIntro1', V.corpus)}</p>
+      <p>${t('realIntro1', V.corpus, V.lista)}</p>
       <p>${t('realIntro2', V.juzgadas, V.total)}</p>
     </div>
     ${ls.length ? `<div class="desliza"><table class="resumen estabilidad">
@@ -958,6 +960,8 @@ function seccionReales() {
         <th scope="col" class="izq fija">${t('lector')}</th>
         <th scope="col">${t('ejeReal')}</th>
         <th scope="col">${t('realPaginas')}</th>
+        <th scope="col">pdf.js</th>
+        <th scope="col">${t('realDeInternet')}</th>
         <th scope="col">${t('realMal')}</th>
         <th scope="col">${t('realBlanco')}</th>
         <th scope="col">${t('realError')}</th>
@@ -1024,7 +1028,7 @@ function seccionCorrientes() {
 
 // ------------------------------------------------------------------ interactividad
 
-function celdaInteract(ms, nt, estado, dibujo) {
+function celdaInteract(ms, nt, estado, dibujo, titulo) {
   if (ms != null && dibujo) {
     const txt = fmtMs(ms);
     const por = dibujo.motivo ? t('interDibujoTestigo', motivoTr(dibujo.motivo))
@@ -1038,8 +1042,8 @@ function celdaInteract(ms, nt, estado, dibujo) {
   }
   const cls = nt >= 0.66 ? 'it-bien' : nt >= 0.33 ? 'it-medio' : 'it-mal';
   const signo = nt >= 0.66 ? '●' : nt >= 0.33 ? '◐' : '○';
-  const txt = fmtMs(ms);
-  return `<td class="centro ${cls}" title="${esc(t('interCelda', Math.round(nt * 100), ms))}">${txt} <span aria-hidden="true">${signo}</span><span class="sr">${esc(t('interCelda', Math.round(nt * 100), ms))}</span></td>`;
+  const txt = fmtMs(ms), tit = esc(titulo || t('interCelda', Math.round(nt * 100), ms));
+  return `<td class="centro ${cls}" title="${tit}">${txt} <span aria-hidden="true">${signo}</span><span class="sr">${tit}</span></td>`;
 }
 
 function seccionInteractividad() {
@@ -1052,16 +1056,19 @@ function seccionInteractividad() {
     return `<tr>
       <th scope="row" class="izq lector fija">${conAutor(l)}</th>
       <td class="bien">${pct(r.inter)}</td>
-      ${sp.map(s => celdaInteract(r.ms[s.id], (r.notas || {})[s.id] || 0, (r.estados || {})[s.id],
-        (r.dibujo || {})[s.id])).join('')}
+      ${sp.map(s => {
+        const nt = (r.notas || {})[s.id] || 0, ms = r.ms[s.id];
+        const titulo = s.internet && ms != null ? t('interCeldaNet', Math.round(nt * 100), ms, r.p90[s.id], ...r.malas[s.id]) : '';
+        return celdaInteract(ms, nt, (r.estados || {})[s.id], (r.dibujo || {})[s.id], titulo);
+      }).join('')}
     </tr>`;
   }).join('');
-  const cab = sp.map(s => `<th scope="col" class="est-col"><span title="${esc(td('subpruebas', s.id, s.desc))} · ${esc(t('interPresupuesto', s.bueno, s.malo))}">${esc(t(`sub_${s.id}`))}</span></th>`).join('');
+  const cab = sp.map(s => `<th scope="col" class="est-col"><span title="${esc(td('subpruebas', s.id, s.desc))} · ${esc(s.internet ? t('interFrente') : t('interPresupuesto', s.bueno, s.malo))}">${esc(t(`sub_${s.id}`))}</span></th>`).join('');
   return `
     <h1>${t('navInteractividad')}</h1>
     <p class="meta">${esc(I.generado)} · ${esc(I.maquina)}</p>
     <div class="entrada">
-      <p>${t('interIntro1')}</p>
+      <p>${t('interIntro1', I.lista)}</p>
       <p>${t('interIntro2')}</p>
     </div>
     ${ls.length ? `<div class="desliza"><table class="resumen estabilidad">
@@ -1979,7 +1986,7 @@ function loQueFalla(l) {
   }
   if (V && V.resultados[l.id] && V.resultados[l.id].juzgadas) {
     const r = V.resultados[l.id], mal = r.juzgadas - (r.cuenta.bien || 0);
-    if (mal) out.push([`#reales`, t('fallaReal', mal, r.juzgadas), lista(Object.keys(r.fallos || {}), 6)]);
+    if (mal) out.push([`#reales`, t('fallaReal', mal, r.juzgadas), lista(Object.keys({ ...r.fallos, ...r.fallos_internet }).map(n => n.replace('|', ':')), 6)]);
   }
   if (l.it && l.it.dibujo) {
     const mal = I.subpruebas.filter(s => l.it.dibujo[s.id]);

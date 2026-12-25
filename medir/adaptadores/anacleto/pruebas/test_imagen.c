@@ -1191,6 +1191,50 @@ static void prueba_mascara_fina_y_cruzada(void) {
     free(row);
 }
 
+static void conv_dos_a_rgb(void *ctx, const float *e, int n, uint8_t *rgb) {
+    (void)ctx;
+    float a = n > 0 ? e[0] : 0.f;
+    float b = n > 1 ? e[1] : 0.f;
+    float c = a * (1.f - b);
+    rgb[0] = (uint8_t)(a * 255.f + 0.5f);
+    rgb[1] = (uint8_t)(b * 255.f + 0.5f);
+    rgb[2] = (uint8_t)(c * 255.f + 0.5f);
+}
+
+static void prueba_color_callback(void) {
+    static const uint8_t datos[4] = {255, 0, 128, 255};
+    FuenteImagen f = fuente(2, 1, 8, IM_ESPACIO_GRAY, 2, datos, sizeof datos);
+    f.color_convertir_fn = conv_dos_a_rgb;
+    ImagenReducida im;
+    COMPROBAR(imagen_decodificar(&f, 2, 1, &im) == A_OK);
+    COMPROBAR_IGUAL(im.rgb[0], 255);
+    COMPROBAR_IGUAL(im.rgb[1], 0);
+    COMPROBAR_IGUAL(im.rgb[2], 255);
+    COMPROBAR_IGUAL(im.rgb[3], 128);
+    COMPROBAR_IGUAL(im.rgb[4], 255);
+    COMPROBAR_IGUAL(im.rgb[5], 0);
+    imagen_reducida_liberar(&im);
+
+    // Indexed con base de 2 componentes y callback.
+    static const uint8_t pal[4] = {255, 0, 0, 255};
+    static const uint8_t idx[2] = {0, 1};
+    FuenteImagen fi = fuente(2, 1, 8, IM_ESPACIO_GRAY, 1, idx, sizeof idx);
+    fi.indexed = 1;
+    fi.n_entradas = 2;
+    fi.paleta = pal;
+    fi.n_paleta = sizeof pal;
+    fi.color_componentes = 2;
+    fi.color_convertir_fn = conv_dos_a_rgb;
+    COMPROBAR(imagen_decodificar(&fi, 2, 1, &im) == A_OK);
+    COMPROBAR_IGUAL(im.rgb[0], 255);
+    COMPROBAR_IGUAL(im.rgb[1], 0);
+    COMPROBAR_IGUAL(im.rgb[2], 255);
+    COMPROBAR_IGUAL(im.rgb[3], 0);
+    COMPROBAR_IGUAL(im.rgb[4], 255);
+    COMPROBAR_IGUAL(im.rgb[5], 0);
+    imagen_reducida_liberar(&im);
+}
+
 int main(void) {
     prueba_gris();
     prueba_bpc();
@@ -1199,6 +1243,7 @@ int main(void) {
     prueba_cmyk();
     prueba_decode();
     prueba_indexed();
+    prueba_color_callback();
     prueba_mascara();
     prueba_smask();
     prueba_mask_clave();

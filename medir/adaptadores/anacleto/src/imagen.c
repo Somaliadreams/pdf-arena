@@ -1016,13 +1016,15 @@ static double decodificar(const FuenteImagen *f, int c, unsigned v, int bpc) {
     return t;
 }
 
+#define IM_MAX_COMP 8
+
 // ¿El /Decode no cambia nada? Con [0 1] por componente la muestra vale igual
 // y se conserva la copia directa.
 static int decodifica_identidad(const FuenteImagen *f) {
     if (!f->decodifica) return 1;
     int n = f->componentes;
     if (n < 1) n = 1;
-    if (n > 4) n = 4;
+    if (n > IM_MAX_COMP) n = IM_MAX_COMP;
     for (int k = 0; k < n; k++)
         if (f->decodifica[2 * k] != 0.0 || f->decodifica[2 * k + 1] != 1.0) return 0;
     return 1;
@@ -1047,17 +1049,18 @@ static void fila_a_rgb(const FuenteImagen *f, const uint8_t *fila, int64_t ancho
                        const uint8_t (*paleta_rgb)[3]) {
     // Ruta rápida: muestras RGB de 8 bits que ya son el color final.
     if (rgb && !f->mascara && !f->indexed && f->bpc == 8 && f->componentes == 3 &&
-        f->espacio == IM_ESPACIO_RGB && decodifica_identidad(f) && !f->clave_color) {
+        f->espacio == IM_ESPACIO_RGB && decodifica_identidad(f) && !f->clave_color &&
+        !f->color_convertir_fn) {
         memcpy(rgb, fila, (size_t)ancho * 3);
         if (alfa) memset(alfa, 255, (size_t)ancho);
         return;
     }
     int n = f->componentes;
     if (n < 1) n = 1;
-    if (n > 4) n = 4;
+    if (n > IM_MAX_COMP) n = IM_MAX_COMP;
     // Con 8 bits por componente, decodificar() sale de una tabla de 256 y el
     // switch de muestra_bits desaparece del bucle.
-    double lut[4][256] = {{0.0}};
+    double lut[IM_MAX_COMP][256] = {{0.0}};
     int con_lut = f->bpc == 8 && !f->mascara && !f->indexed;
     if (con_lut)
         for (int k = 0; k < n; k++)
@@ -1104,8 +1107,8 @@ static void fila_a_rgb(const FuenteImagen *f, const uint8_t *fila, int64_t ancho
             if (alfa) alfa[x] = clave_apaga(f, &v, 1) ? 0 : 255;
             continue;
         }
-        double c[4] = {0.0, 0.0, 0.0, 0.0};
-        unsigned crudo[4] = {0, 0, 0, 0};
+        double c[IM_MAX_COMP] = {0.0};
+        unsigned crudo[IM_MAX_COMP] = {0};
         if (con_lut) {
             for (int k = 0; k < n; k++) {
                 crudo[k] = fila[x * n + k];
@@ -1128,7 +1131,15 @@ static void fila_a_rgb(const FuenteImagen *f, const uint8_t *fila, int64_t ancho
             if (alfa) alfa[x] = apagado ? 0 : v;
             continue;
         }
-        if (rgb) a_rgb(f->espacio, c, rgb + 3 * x);
+        if (rgb) {
+            if (f->color_convertir_fn) {
+                float cf[IM_MAX_COMP] = {0.0f};
+                for (int k = 0; k < n; k++) cf[k] = (float)c[k];
+                f->color_convertir_fn(f->color_ctx, cf, n, rgb + 3 * x);
+            } else {
+                a_rgb(f->espacio, c, rgb + 3 * x);
+            }
+        }
         if (alfa) alfa[x] = apagado ? 0 : 255;
     }
 }
@@ -1144,15 +1155,18 @@ static AEstado fuente_validar(const FuenteImagen *f) {
         return A_ERR_FORMATO;
     if (f->mascara) {
         if (f->bpc != 1) return A_ERR_FORMATO;
+    } else if (f->color_convertir_fn) {
+        if (f->componentes < 1 || f->componentes > IM_MAX_COMP) return A_ERR_FORMATO;
     } else if (!(f->componentes == 1 || f->componentes == 3 || f->componentes == 4)) {
         return A_ERR_FORMATO;
     }
     if (f->indexed) {
+        int pcomp = f->color_componentes > 0 ? f->color_componentes : componentes_espacio(f->espacio);
         if (f->componentes != 1 || f->bpc > 8) return A_ERR_FORMATO;
         if (f->n_entradas < 1 || f->n_entradas > 256) return A_ERR_FORMATO;
-        if (!f->paleta) return A_ERR_FORMATO;
+        if (!f->paleta || pcomp < 1 || pcomp > IM_MAX_COMP) return A_ERR_FORMATO;
         // La paleta la reserva el puente: n_paleta dice cuántos bytes hay.
-        if (f->n_paleta < (size_t)f->n_entradas * (size_t)componentes_espacio(f->espacio))
+        if (f->n_paleta < (size_t)f->n_entradas * (size_t)pcomp)
             return A_ERR_FORMATO;
     }
     // /Decode: el puente reserva dos valores por componente usada.
@@ -1370,7 +1384,7 @@ static AEstado flujo_volcar(Flujo *fl, uint8_t **out, size_t *n_out) {
 static void jpeg_ajustar_fila(const FuenteImagen *f, uint8_t *fila, int64_t ancho,
                               uint8_t *alfa, int como_alfa) {
     int ident = decodifica_identidad(f);
-    if (ident && !f->clave_color && !como_alfa) {
+    if (ident && !f->clave_color && !como_alfa && !f->color_convertir_fn) {
         if (alfa) memset(alfa, 255, (size_t)ancho);
         return;
     }
@@ -1396,6 +1410,10 @@ static void jpeg_ajustar_fila(const FuenteImagen *f, uint8_t *fila, int64_t anch
             uint8_t v = canal(c0);
             p[0] = p[1] = p[2] = v;
             if (alfa) alfa[x] = apagado ? 0 : v;
+        } else if (f->color_convertir_fn && (nc == 1 || nc == 3)) {
+            float cf[3] = {(float)c0, (float)c1, (float)c2};
+            f->color_convertir_fn(f->color_ctx, cf, nc, p);
+            if (alfa) alfa[x] = apagado ? 0 : 255;
         } else {
             p[0] = canal(c0);
             p[1] = canal(c1);
@@ -1466,7 +1484,8 @@ static AEstado reducir_dct(const FuenteImagen *f, int64_t ancho_dst, int64_t alt
     }
 
     int con_alfa = alfa != NULL;
-    int comun = !cmyk_crudo && decodifica_identidad(f) && !f->clave_color && !como_alfa;
+    int comun = !cmyk_crudo && decodifica_identidad(f) && !f->clave_color && !como_alfa &&
+                !f->color_convertir_fn;
     FuenteImagen fc = *f;
     if (cmyk_crudo) {
         fc.espacio = IM_ESPACIO_CMYK;
@@ -1642,7 +1661,8 @@ static AEstado reducir_fuente(const FuenteImagen *f, int64_t ancho_dst, int64_t 
     // clave de color): las muestras se suman tal cual, sin materializar una
     // fila RGB intermedia.
     int comun = !f->mascara && !f->indexed && f->bpc == 8 && decodifica_identidad(f) &&
-                f->componentes == 3 && f->espacio == IM_ESPACIO_RGB && !f->clave_color;
+                f->componentes == 3 && f->espacio == IM_ESPACIO_RGB && !f->clave_color &&
+                !f->color_convertir_fn;
     uint8_t *fila_rgb = NULL;
     uint8_t *fila_alfa = NULL;
     if (!comun) {
@@ -1664,11 +1684,18 @@ static AEstado reducir_fuente(const FuenteImagen *f, int64_t ancho_dst, int64_t 
     }
     memset(paleta_rgb, 0, sizeof paleta_rgb);
     if (f->indexed) {
-        int nc = componentes_espacio(f->espacio);
+        int nc = f->color_componentes > 0 ? f->color_componentes : componentes_espacio(f->espacio);
         for (int i = 0; i < f->n_entradas; i++) {
-            double comp[4] = {0.0, 0.0, 0.0, 0.0};
-            for (int k = 0; k < nc; k++) comp[k] = (double)f->paleta[i * nc + k] / 255.0;
-            a_rgb(f->espacio, comp, paleta_rgb[i]);
+            if (f->color_convertir_fn) {
+                float compf[IM_MAX_COMP] = {0.0f};
+                for (int k = 0; k < nc && k < IM_MAX_COMP; k++)
+                    compf[k] = (float)f->paleta[i * nc + k] / 255.0f;
+                f->color_convertir_fn(f->color_ctx, compf, nc, paleta_rgb[i]);
+            } else {
+                double comp[4] = {0.0, 0.0, 0.0, 0.0};
+                for (int k = 0; k < nc && k < 4; k++) comp[k] = (double)f->paleta[i * nc + k] / 255.0;
+                a_rgb(f->espacio, comp, paleta_rgb[i]);
+            }
         }
     }
 
@@ -1940,6 +1967,9 @@ AEstado imagen_decodificar_con(const FuenteImagen *f, int ancho, int alto,
         md.mascara = 1;
         md.bpc = 1;
         md.relleno = (Color){0.f, 0.f, 0.f, 1.f};
+        md.color_convertir_fn = NULL;
+        md.color_liberar_fn = NULL;
+        md.color_ctx = NULL;
         uint8_t *propia = a_malloc(npix);
         if (!propia) {
             e = A_ERR_MEMORIA;
@@ -2181,13 +2211,22 @@ AEstado imagen_dibujar_reducida(const ImagenReducida *im, Lienzo *l, Matriz m, R
 // puente_imagen.c). Las máscaras viven en ranuras del hilo que se pisan en la
 // siguiente llamada, así que se liberan aquí mismo, al terminar de dibujar.
 static void fuente_liberar(FuenteImagen *f) {
-    for (const FuenteImagen *s = f; s; s = s->smask) free((void *)s->datos);
-    for (const FuenteImagen *s = f->mascara_dura; s; s = s->smask) free((void *)s->datos);
+    for (const FuenteImagen *s = f; s; s = s->smask) {
+        free((void *)s->datos);
+        if (s->color_liberar_fn) s->color_liberar_fn(s->color_ctx);
+    }
+    for (const FuenteImagen *s = f->mascara_dura; s; s = s->smask) {
+        free((void *)s->datos);
+        if (s->color_liberar_fn) s->color_liberar_fn(s->color_ctx);
+    }
     f->datos = NULL;
     f->smask = NULL;
     f->mascara_dura = NULL;
     f->clave_color = NULL;
     f->n_clave_color = 0;
+    f->color_convertir_fn = NULL;
+    f->color_liberar_fn = NULL;
+    f->color_ctx = NULL;
 }
 
 AEstado imagen_dibujar_color(PdfDoc *d, const PdfObj *obj, Lienzo *l, Matriz m, Rect clip,

@@ -669,6 +669,49 @@ static void test_rechazos(void) {
     unlink(ruta);
     COMPROBAR(st == A_ERR_FORMATO && doc == NULL, "rechazo_filtro: st=%d", st);
     free(pdf.p);
+    // 3. V5/R6 con /StmF /Identity /StrF /Identity (p. ej. solo /EFF cifrado):
+    // debe abrir el cuerpo sin contraseña y rechazar flujos /Crypt /Name /StdCF.
+    uint8_t u_bad[48], o_bad[48], ue_bad[32], oe_bad[32];
+    memset(u_bad, 0x11, sizeof u_bad);
+    memset(o_bad, 0x22, sizeof o_bad);
+    memset(ue_bad, 0x33, sizeof ue_bad);
+    memset(oe_bad, 0x44, sizeof oe_bad);
+    CifParams pid = {0};
+    pid.v = 5; pid.r = 6; pid.length_bits = 256; pid.p = -4;
+    pid.o = o_bad; pid.o_len = sizeof o_bad;
+    pid.u = u_bad; pid.u_len = sizeof u_bad;
+    pid.oe = oe_bad; pid.oe_len = sizeof oe_bad;
+    pid.ue = ue_bad; pid.ue_len = sizeof ue_bad;
+    pid.stmf = "Identity"; pid.strf = "Identity";
+    pid.n_filtros = 1;
+    strcpy(pid.filtros[0].nombre, "StdCF");
+    pid.filtros[0].alg = CIF_AES256;
+    pid.filtros[0].clave_len = 32;
+    CifCtx ctx_id;
+    COMPROBAR(cif_iniciar(&ctx_id, &pid, (const uint8_t *)"", 0) == 1 &&
+                  ctx_id.stm_alg == CIF_NINGUNO && ctx_id.str_alg == CIF_NINGUNO &&
+                  ctx_id.clave_len == 0,
+              "identity_r6: debe abrir con cuerpo sin cifrar");
+    uint8_t *dec_ef = NULL;
+    size_t dec_ef_n = 0;
+    static const uint8_t ct_ef[32] = {0};
+    COMPROBAR(cif_descifrar(&ctx_id, CIF_AES256, 32, 8, 0, ct_ef, sizeof ct_ef, &dec_ef, &dec_ef_n) == 0,
+              "identity_r6: adjunto /StdCF debe seguir rechazándose");
+    free(dec_ef);
+
+    // 4. V5/R6 con contraseña de propietario vacía (como pr6531_2.pdf).
+    uint8_t u_own[48], o_own[48], ue_own[32], oe_own[32];
+    de_hex("86270432ecb25433a37e461bfc3721bed1d73810583503f1be6afb42ad523da8"
+           "6adfe4b76358edf0738fbc8e053fb121", u_own, 48);
+    de_hex("384415c370731d581955244d1e475204d084d4b5be9a943e55f0a21d0a354d86"
+           "002175233d6899ac4a244104ea74aaaa", o_own, 48);
+    de_hex("556ca676e248a3198b38f63302d3ff73c316b0e5b60010714ba511ae91687686", ue_own, 32);
+    de_hex("f7f37b88c6dd4b324fab3d67ba09f6293b2cd9d2b6433a06a93bd81d9dd9e5ea", oe_own, 32);
+    pid.u = u_own; pid.o = o_own; pid.ue = ue_own; pid.oe = oe_own;
+    pid.stmf = "StdCF"; pid.strf = "StdCF";
+    COMPROBAR(cif_iniciar(&ctx_id, &pid, (const uint8_t *)"", 0) == 1 &&
+                  ctx_id.clave_len == 32 && ctx_id.stm_alg == CIF_AES256,
+              "owner_r6: contraseña de propietario vacía debe abrir");
 }
 
 int main(void) {

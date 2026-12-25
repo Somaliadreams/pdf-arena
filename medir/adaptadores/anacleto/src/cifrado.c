@@ -716,26 +716,61 @@ static int iniciar_r5_r6(CifCtx *ctx, const CifParams *p, const uint8_t *pw, siz
     const uint8_t *u_key_salt = p->u + 40;
     uint8_t hash[32];
     uint8_t k_ue[32];
+    const uint8_t *enc_key = NULL;
 
     if (p->r == 5) {
-        uint8_t tmp[127 + 8];
+        uint8_t tmp[127 + 8 + 48];
         if (pw_len && pw) memcpy(tmp, pw, pw_len);
         memcpy(tmp + pw_len, u_val_salt, 8);
         cif_sha256(tmp, pw_len + 8, hash);
-        if (memcmp(hash, u_hash, 32) != 0) return 0;
-
-        memcpy(tmp + pw_len, u_key_salt, 8);
-        cif_sha256(tmp, pw_len + 8, k_ue);
+        if (memcmp(hash, u_hash, 32) == 0) {
+            memcpy(tmp + pw_len, u_key_salt, 8);
+            cif_sha256(tmp, pw_len + 8, k_ue);
+            enc_key = p->ue;
+        } else if (p->o && p->o_len >= 48 && p->oe && p->oe_len >= 32) {
+            // ISO 32000-2 Alg. 2.A: también probar contraseña de propietario.
+            memcpy(tmp + pw_len, p->o + 32, 8);
+            memcpy(tmp + pw_len + 8, p->u, 48);
+            cif_sha256(tmp, pw_len + 8 + 48, hash);
+            if (memcmp(hash, p->o, 32) == 0) {
+                memcpy(tmp + pw_len, p->o + 40, 8);
+                memcpy(tmp + pw_len + 8, p->u, 48);
+                cif_sha256(tmp, pw_len + 8 + 48, k_ue);
+                enc_key = p->oe;
+            }
+        }
     } else {
         cif_hash_r6(pw, pw_len, u_val_salt, NULL, 0, hash);
-        if (memcmp(hash, u_hash, 32) != 0) return 0;
-
-        cif_hash_r6(pw, pw_len, u_key_salt, NULL, 0, k_ue);
+        if (memcmp(hash, u_hash, 32) == 0) {
+            cif_hash_r6(pw, pw_len, u_key_salt, NULL, 0, k_ue);
+            enc_key = p->ue;
+        } else if (p->o && p->o_len >= 48 && p->oe && p->oe_len >= 32) {
+            cif_hash_r6(pw, pw_len, p->o + 32, p->u, 48, hash);
+            if (memcmp(hash, p->o, 32) == 0) {
+                cif_hash_r6(pw, pw_len, p->o + 40, p->u, 48, k_ue);
+                enc_key = p->oe;
+            }
+        }
+    }
+    if (!enc_key) {
+        // ISO 32000-2 §7.6.1: con /StmF y /StrF en /Identity el cuerpo no está
+        // cifrado (p. ej. solo /EFF cifra adjuntos); dejar clave_len = 0 para
+        // rechazar cualquier /Crypt /Name /StdCF sobre un adjunto.
+        if (p->stmf && strcmp(p->stmf, "Identity") == 0 &&
+            p->strf && strcmp(p->strf, "Identity") == 0) {
+            ctx->clave_len = 0;
+            ctx->stm_alg = CIF_NINGUNO;
+            ctx->stm_clave_len = 0;
+            ctx->str_alg = CIF_NINGUNO;
+            ctx->str_clave_len = 0;
+            return 1;
+        }
+        return 0;
     }
 
     static const uint8_t iv_cero[16] = {0};
     size_t out_n = 0;
-    if (!cif_aes_cbc_descifrar(k_ue, 32, iv_cero, p->ue, 32, 0, ctx->clave, &out_n) || out_n != 32)
+    if (!cif_aes_cbc_descifrar(k_ue, 32, iv_cero, enc_key, 32, 0, ctx->clave, &out_n) || out_n != 32)
         return 0;
     ctx->clave_len = 32;
 

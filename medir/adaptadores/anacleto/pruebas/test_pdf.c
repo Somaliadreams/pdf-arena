@@ -1529,6 +1529,41 @@ static void prueba_indice_objstm_paralelo(void) {
     b_liberar(&bm);
 }
 
+static void prueba_reparacion_pages(void) {
+    // El catálogo (1 0 obj) sí está en la xref, pero /Pages (2 0 obj) tiene
+    // un desplazamiento corrupto (4294967295): pdf_abrir debe reparar igual.
+    Buf b = {0};
+    size_t offs[5] = {0};
+    b_texto(&b, "%PDF-1.7\n");
+    offs[1] = b.n;
+    b_texto(&b, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    offs[2] = b.n;
+    b_texto(&b, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+    offs[3] = b.n;
+    b_texto(&b, "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R >>\nendobj\n");
+    offs[4] = b.n;
+    b_texto(&b, "4 0 obj\n<< /Length 0 >>\nstream\nendstream\nendobj\n");
+    size_t xr = b.n;
+    b_printf(&b,
+             "xref\n0 5\n"
+             "0000000000 65535 f \n"
+             "%010zu 00000 n \n"
+             "4294967295 00000 n \n"
+             "%010zu 00000 n \n"
+             "%010zu 00000 n \n"
+             "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n%zu\n%%%%EOF\n",
+             offs[1], offs[3], offs[4], xr);
+    PdfDoc *d = abrir_buf(&b, "reparacion pages");
+    if (d) {
+        COMPROBAR(pdf_paginas(d) == 1, "reparacion pages: 1 página (%d)", pdf_paginas(d));
+        PdfPagina *p = pdf_pagina(d, 1);
+        COMPROBAR(p != NULL, "reparacion pages: abre página 1");
+        if (p) pdf_pagina_libre(p);
+        pdf_cerrar(d);
+    }
+    b_liberar(&b);
+}
+
 int main(void) {
     if (!inflar_disponible())
         printf("test_pdf: aviso: inflar no disponible, algunos flujos no decodificarán\n");
@@ -1539,6 +1574,7 @@ int main(void) {
     prueba_prev();
     prueba_reparacion();
     prueba_reparacion_catalogo();
+    prueba_reparacion_pages();
     prueba_cabecera_desplazada();
     prueba_longitud_mala();
     prueba_referencia_invalida();

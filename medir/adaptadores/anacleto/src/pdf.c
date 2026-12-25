@@ -5438,7 +5438,7 @@ AEstado pdf_abrir(const char *ruta, PdfDoc **doc) {
         }
     }
     const PdfObj *catalogo = referencia_util(d, d->raiz_ref) ? pdf_resolver(d, d->raiz_ref) : NULL;
-    if (!catalogo) {
+    if (!catalogo || !referencia_util(d, dict_buscar_texto(catalogo, "Pages"))) {
         reparar(d);
         if (d->cifrado && !d->cifrado_activo) {
             AEstado ce = iniciar_cifrado(d);

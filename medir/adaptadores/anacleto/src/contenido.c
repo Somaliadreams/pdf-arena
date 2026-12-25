@@ -2252,13 +2252,20 @@ static void contorno_glifos(Interprete *it, const FuenteTexto *ft, const Estado 
                 i += (size_t)paso;
                 continue;
             }
-            int gid = (int)cid_val;
-            if (ft->cid_a_gid && cid_val < ft->cid_a_gid_n / 2u)
-                gid = ((int)ft->cid_a_gid[2u * cid_val] << 8) |
-                      (int)ft->cid_a_gid[2u * cid_val + 1u];
-            res = fuente_glifo_gid(f, gid, &g, NULL);
-            av = fobj ? ancho_type0(it, fobj, (unsigned)codigo) / 1000.0
-                      : fuente_avance_gid(f, gid);
+            if (!ft->cid_a_gid && fuente_es_cff_cid(f)) {
+                int cid_i = cid_val <= 0x7fffffffu ? (int)cid_val : -1;
+                res = cid_i >= 0 ? fuente_glifo_cid(f, cid_i, &g, NULL) : 0;
+                av = fobj ? ancho_type0(it, fobj, (unsigned)codigo) / 1000.0
+                          : (cid_i >= 0 ? fuente_avance_cid(f, cid_i) : 0.0);
+            } else {
+                int gid = (int)cid_val;
+                if (ft->cid_a_gid && cid_val < ft->cid_a_gid_n / 2u)
+                    gid = ((int)ft->cid_a_gid[2u * cid_val] << 8) |
+                          (int)ft->cid_a_gid[2u * cid_val + 1u];
+                res = fuente_glifo_gid(f, gid, &g, NULL);
+                av = fobj ? ancho_type0(it, fobj, (unsigned)codigo) / 1000.0
+                          : fuente_avance_gid(f, gid);
+            }
         } else {
             int unicode = codigo_unicode(codificacion, codigo);
             const char *gn = dif_o ? diferencia_nombre_c(fobj, codigo) : NULL;

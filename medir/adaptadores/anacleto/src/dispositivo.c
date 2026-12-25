@@ -4346,16 +4346,27 @@ static void texto(void *base, const Texto *t, const Clip *clip) {
                 i += (size_t)paso;
                 continue;
             }
-            int gid = (int)cid_val;
-            if (cid_a_gid && cid_val < cid_a_gid_n / 2u)
-                gid = ((int)cid_a_gid[2u * cid_val] << 8) | cid_a_gid[2u * cid_val + 1];
-            // Un GID no es un carácter: no se descarta como espacio en blanco.
-            res = fuente_glifo_gid(f, gid, &g, &caja);
-            if (fg && (fg->rangos_w || fg->dw != 1000.0)) {
-                av = ancho_cid_de(fg, cid_val) / 1000.0;
+            if (!cid_a_gid && fuente_es_cff_cid(f)) {
+                int cid_i = cid_val <= (uint32_t)INT_MAX ? (int)cid_val : -1;
+                res = cid_i >= 0 ? fuente_glifo_cid(f, cid_i, &g, &caja) : 0;
+                if (fg && (fg->rangos_w || fg->dw != 1000.0)) {
+                    av = ancho_cid_de(fg, cid_val) / 1000.0;
+                } else {
+                    av = cid_i >= 0 ? fuente_avance_cid(f, cid_i) : 0.0;
+                    if (!(av > 0)) av = 1.0;
+                }
             } else {
-                av = fuente_avance_gid(f, gid);
-                if (!(av > 0)) av = 1.0;
+                int gid = (int)cid_val;
+                if (cid_a_gid && cid_val < cid_a_gid_n / 2u)
+                    gid = ((int)cid_a_gid[2u * cid_val] << 8) | cid_a_gid[2u * cid_val + 1];
+                // Un GID no es un carácter: no se descarta como espacio en blanco.
+                res = fuente_glifo_gid(f, gid, &g, &caja);
+                if (fg && (fg->rangos_w || fg->dw != 1000.0)) {
+                    av = ancho_cid_de(fg, cid_val) / 1000.0;
+                } else {
+                    av = fuente_avance_gid(f, gid);
+                    if (!(av > 0)) av = 1.0;
+                }
             }
             if (wmode) {
                 vx = av * 500.0;

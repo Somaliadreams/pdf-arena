@@ -519,3 +519,12 @@ El usuario pidió revisar la web como revisamos el código. Cuatro revisiones en
 - **Tokens** (`medir/tokens.py`): de las transcripciones de Claude Code, sin texto ni identificadores. Cada petición cuenta una vez; el trabajo de la sesión principal va al PR en curso (por las órdenes `pull/N/head`, `gh pr view N`, la rama `prueba-prN`…) y el de cada subagente, al que nombra su encargo. Un falso «PR 106» salía de un script llamado `pr106.py`: solo valen números de PRs que existen. A 25-12-2026: 104,6 M de tokens nuevos y 2.620 M leídos de la caché (96 %). Los más caros de revisar, KriptaPDF y Centollo (7,6 M cada uno); 21 M son de la arena misma.
 - **El historial** se recalcula con las reglas de hoy, así que también lo mueven los cambios de la arena (las figuras sueltas bajaron a reader-core 0.4.0 de 98 a 69 % antes de que su 0.5.1 lo arreglara).
 - `test_web.py` ya encontró uno al estrenarse: a 390 px, el menú de idiomas se salía 4-9 px de la pantalla.
+
+## El árbol genealógico (25-12-2026)
+
+Idea del usuario: una sección que enseñe quién hereda de quién. Cada parentesco se comprobó en el código de la versión medida (dependencias, `NOTICE`, créditos), no en nuestras notas, y enlaza a su prueba.
+
+- **Tres tipos**: usa su motor, nace de su código o lleva piezas suyas. La diferencia de nota con el padre solo se enseña en los dos primeros: heredar un decodificador no dice nada de la nota.
+- **Lo que salió al comprobarlo**: Cota PDF usa `hayro-jpeg2000`, y Centollo, que cambió Hayro por un motor propio en la 1.0.0, conserva sus decodificadores CCITT, JBIG2 y JPEG 2000. El JBIG2 de pdf.js 6 es el de PDFium compilado a WebAssembly.
+- **Fuera, a propósito**: lo que se parece sin que el autor lo cite (está en `LECTORES.md`), porque un dibujo en la web suena a acusación y varias notas son de versiones antiguas; y fuentes, tablas e ideas (las tipografías de Foxit de PDFium las llevan cinco lectores).
+- El grupo del final se llama «Sin parentesco declarado», no «originales»: no se ha comparado a todos con todos.

@@ -150,8 +150,8 @@ def xpdf_dir():
 # cargador con un glob. Añadir un lector es crear su fichero: no toca líneas compartidas, así que dos PRs que
 # añaden lectores distintos ya no chocan. Campos: id, orden (posición en las tablas), nota, autor (usuario de
 # GitHub, o @cuenta de X), repo (URL o ruta en este repositorio), comando (cómo se arma la línea del adaptador:
-# estandar | tinta | churro | pdfjs | ghostscript | xpdf), emoji (tapa sus celdas) y sin_medir (nombre con el
-# que se enseña sin medirlo). Los opcionales se omiten si no aplican.
+# estandar | tinta | churro | pdfjs | ghostscript | xpdf), emoji (tapa sus celdas), sin_medir (nombre con el
+# que se enseña sin medirlo) y parientes (de qué motores hereda; ver PARENTESCOS). Los opcionales se omiten si no aplican.
 CONTRINCANTES = sorted(
     (json.load(open(f, encoding='utf-8')) for f in glob.glob(os.path.join(MEDIR, 'contrincantes', '*.json'))),
     key=lambda r: (r.get('orden', 1 << 30), r['id']))
@@ -167,6 +167,16 @@ COMANDO = {r['id']: r.get('comando', 'estandar') for r in CONTRINCANTES}
 EMOJI = {r['id']: r['emoji'] for r in CONTRINCANTES if r.get('emoji')}
 # Lectores que no se miden porque el resultado se sabe de antemano: `ronda` los salta y se enseñan con este nombre.
 SIN_MEDIR = {r['id']: r['sin_medir'] for r in CONTRINCANTES if r.get('sin_medir')}
+
+# El árbol genealógico: `parientes` es una lista de {de, tipo, que, prueba}, con el padre (el de más peso, primero), qué
+# hereda y dónde se ve. Solo lo que declara el autor o se ve en sus dependencias. No cuentan fuentes, tablas, ideas ni
+# bibliotecas de uso general.
+PARENTESCOS = ('motor', 'deriva', 'piezas')
+# Los padres que no compiten en la arena.
+ANTEPASADOS = {
+    'hayro': {'nombre': 'Hayro', 'repo': 'https://github.com/LaurenzV/hayro'},
+    'blood-pdf': {'nombre': 'pkg/pdf de Blood', 'repo': 'https://github.com/anomalyco/blood/tree/dev/pkg/pdf'},
+}
 
 
 def url_repo(lector):
@@ -1864,6 +1874,35 @@ def idiomas_js():
                 f'window.ARENA_IDIOMAS = {datos};\n')
 
 
+def parientes_js():
+    """docs/parientes.js: quién hereda de quién, del campo `parientes` de cada contrincante. Se para si un padre no existe,
+    si falta algo o si alguien acaba siendo su propio antepasado."""
+    de = {}
+    for r in CONTRINCANTES:
+        for x in r.get('parientes', []):
+            if x.get('de') not in LECTORES and x.get('de') not in ANTEPASADOS:
+                sys.exit(f'{r["id"]}: su pariente «{x.get("de")}» no es un lector ni está en ANTEPASADOS')
+            if x.get('tipo') not in PARENTESCOS or not x.get('que') or not x.get('prueba'):
+                sys.exit(f'{r["id"]}: a su pariente «{x["de"]}» le falta el tipo ({", ".join(PARENTESCOS)}), el que o la prueba')
+            prueba = x['prueba']
+            if not re.match(r'https?://', prueba):
+                if not os.path.exists(os.path.join(os.path.dirname(MEDIR), prueba)):
+                    sys.exit(f'{r["id"]}: no existe la prueba {prueba}')
+                prueba = f'{REPO}/blob/main/{prueba}'
+            de.setdefault(r['id'], []).append({'de': x['de'], 'tipo': x['tipo'], 'que': x['que'], 'prueba': prueba})
+    for hijo in de:
+        x, vistos = hijo, set()
+        while x in de:
+            if x in vistos:
+                sys.exit(f'{hijo}: es su propio antepasado')
+            vistos.add(x)
+            x = de[x][0]['de']
+    with open(os.path.join(DOCS, 'parientes.js'), 'w', encoding='utf-8') as f:
+        f.write('// Generado por `python3 medir/arena.py paginas` desde medir/contrincantes/*.json: no editar a mano.\n'
+                'window.ARENA_PARIENTES = '
+                + json.dumps({'antepasados': ANTEPASADOS, 'de': de}, ensure_ascii=False, indent=1) + ';\n')
+
+
 # Cabeceras de Cloudflare Pages (docs/_headers). Las imágenes llevan en el nombre la huella de su origen y las fuentes no
 # cambian: se guardan un año. Lo demás se vuelve a validar en cada visita (con ETag: no se baja si no ha cambiado).
 CABECERAS = """# Generado por `python3 medir/arena.py paginas`: no editar a mano.
@@ -1972,6 +2011,7 @@ def paginas(_args=None):
     plantilla = Template(open(os.path.join(MEDIR, 'plantilla_web.html'), encoding='utf-8').read())
     url = lambda k, sec='': WEB + PAGINAS[k]['carpeta'] + (f'{sec}/' if sec else '')
     idiomas_js()
+    parientes_js()
 
     def escribir(k, sec='', pre=None):
         v = PAGINAS[k]

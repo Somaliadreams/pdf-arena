@@ -105,6 +105,25 @@ addEventListener('load', async () => {
     await espera(120);
     if (seccionActual() !== 'conformidad') fallos.push('navegar: «adelante» no vuelve');
   } catch (e) { fallos.push('navegar: ' + e.message); }
+  // El árbol genealógico: cada lector, una vez; su ficha se abre desde él y lleva a la del padre.
+  if (window.ARENA_PARIENTES) try {
+    history.replaceState(null, '', '#arbol');
+    pintar(true);
+    const ids = [...document.querySelectorAll('#contenido [data-id]')].map(b => b.dataset.id);
+    if (ids.length !== ARENA.lectores.length || new Set(ids).size !== ids.length) fallos.push(`arbol: ${ids.length} tarjetas para ${ARENA.lectores.length} lectores`);
+    const [hijo, [x]] = Object.entries(ARENA_PARIENTES.de).find(([h, xs]) => ids.includes(h) && ids.includes(xs[0].de));
+    document.querySelector(`#contenido [data-id="${hijo}"]`).click();
+    const f = document.querySelector('#ficha');
+    const padre = f.querySelector(`[data-ficha="${x.de}"]`);
+    if (!f.open || !padre) fallos.push('arbol: la ficha de ' + hijo + ' no enlaza a su padre');
+    else {
+      padre.click();
+      if (!f.querySelector(`[data-ficha="${hijo}"]`)) fallos.push('arbol: la ficha de ' + x.de + ' no enlaza a su hijo');
+      f.querySelector('a[href="#arbol"]').click();
+      if (f.open) fallos.push('arbol: el enlace al árbol no cierra la ficha');
+    }
+    hechas.push('árbol');
+  } catch (e) { fallos.push('arbol: ' + e.message); }
   // La portada: las anclas, la ficha de cada lector, el cara a cara, el orden y el filtro de lectores.
   try {
     for (const h of ['clasificacion', 'vs', 'ejes', 'monstruos', 'participa']) {

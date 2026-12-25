@@ -184,7 +184,7 @@ window.ARENA_INTERACTIVIDAD = {
   },
   {
    "id": "darkline",
-   "nombre": "Darkline 073867b",
+   "nombre": "Darkline 64817ac",
    "nota": "su motor, hayro, en Rust",
    "autor": null,
    "emoji": null
@@ -1271,20 +1271,20 @@ window.ARENA_INTERACTIVIDAD = {
    "dibujo": {}
   },
   "darkline": {
-   "inter": 0.6956,
+   "inter": 0.7742,
    "ms": {
-    "pasar": 3.1,
-    "abrir": 7.88,
-    "ampliar": 15.32,
-    "scroll": 1.46,
-    "salto": 2.01,
-    "zoom": 5.79,
-    "gigante": 2251.72
+    "pasar": 2.99,
+    "abrir": 7.07,
+    "ampliar": 13.4,
+    "scroll": 1.48,
+    "salto": 2.04,
+    "zoom": 6.35,
+    "gigante": 284.17
    },
    "p90": {
-    "pasar": 12.51,
-    "abrir": 55.52,
-    "ampliar": 62.78
+    "pasar": 12.01,
+    "abrir": 49.96,
+    "ampliar": 55.5
    },
    "malas": {
     "pasar": [
@@ -1301,26 +1301,22 @@ window.ARENA_INTERACTIVIDAD = {
     ]
    },
    "notas": {
-    "pasar": 0.8655,
-    "abrir": 0.5906,
-    "ampliar": 0.5762,
+    "pasar": 0.8743,
+    "abrir": 0.616,
+    "ampliar": 0.6063,
     "scroll": 1.0,
     "salto": 1.0,
     "zoom": 1.0,
-    "gigante": 0.0
+    "gigante": 1.0
    },
-   "abrir": 1.35,
-   "zoom1000": 2.01,
+   "abrir": 1.51,
+   "zoom1000": 1.99,
    "estados": {
     "scroll": "ok",
     "zoom": "ok",
     "gigante": "ok"
    },
-   "dibujo": {
-    "gigante": {
-     "motivo": "La manzana más grande no sale con sus guiones en su sitio (bien en 2 de 36 tramos): no hace caso del patrón de guiones o deforma los lados"
-    }
-   }
+   "dibujo": {}
   },
   "onlyoffice": {
    "inter": 0.4414,

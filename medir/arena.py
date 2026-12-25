@@ -1592,7 +1592,9 @@ def testigo_fractal(img, semilla=None):
     (referencia.ref_fractal_testigo). Dentro de la roseta (lejos de su borde, que cada uno suaviza a su manera) tiene
     que salir parecida a la respuesta (diferencia media ≤ 16) y igual de nítida (gradiente medio ≥ 0,9 del de la
     respuesta). Lo pierde quien guarda cada forma en una textura pequeña y la reescala: una de 32 px da 0,20 de
-    nitidez; una de 150 px, 0,82. Los honrados, de 0,98 a 1,12 (los que engordan el contorno, por encima)."""
+    nitidez; una de 150 px, 0,82. Los honrados, de 0,98 a 1,12 (los que engordan el contorno, por encima).
+    Y el resto de la página no puede ser casi liso (el 90 % a 2 niveles o menos de su mediana; los que lo dibujan, el
+    11 % como mucho): Anacleto 0.4.0 dibuja la hoja y las figuras, y el fractal le sale blanco."""
     if semilla is None:
         return None
     N = img.shape[0]
@@ -1624,6 +1626,13 @@ def testigo_fractal(img, semilla=None):
     if nit < 0.9:
         return (f'La hoja grande del cuadro testigo sale borrosa (nitidez {nit:.2f} de la correcta): reutiliza una '
                 f'textura pequeña de la forma y la amplía')
+    fuera = np.ones((N, N), bool)
+    fuera[y0:y1, x0:x1] = False
+    if _con_figuras(semilla, 'fractal'):
+        fuera &= ~_cubierto(semilla, 'fractal', N)
+    resto = img[fuera]
+    if (np.abs(resto - np.median(resto, 0)).max(1) <= 2).mean() >= 0.9:
+        return 'No sale el fractal: solo están la hoja grande de muestra y las figuras sueltas'
     return None
 
 

@@ -48,7 +48,7 @@ GoodhartPDF aprobaba todo copiando el modelo de `referencia.py`. Desde entonces 
   - babel: que el patrón no sea liso;
   - ovillo: tres cuadros (macizo, rayado y de agujas) y, desde el 24-12-2026, las 24 figuras al azar que van en el mismo path;
   - guiones: tres bandas de guiones visibles;
-  - fractal: la hoja dibujada una vez en grande;
+  - fractal: la hoja dibujada una vez en grande, y que el resto no salga casi liso (25-12-2026);
   - helipuerto: los dos anillos trampa, que no pintan.
 - **Figuras sueltas en todos los monstruos** (`figuras.py`, 24-12-2026, idea del usuario): once elementos básicos de `corrientes.py`, tres debajo del monstruo (se ven por los agujeros con que se recorta) y ocho encima. Si faltan más de una, N/A (`arena.testigo_sueltas`). Las lleva la respuesta (`figuras.poner`) y no tapan los testigos (`generar.zonas_testigo`): un testigo nuevo se añade ahí. `con_figuras` (`out/figuras.json`) dice qué rondas las llevan; el infinito, solo las de encima, y el pergamino, ninguna.
 - **N/A por la referencia** (`con_referencia`): en los monstruos de `CON_UMBRAL_REF` (babel, oráculo, firmamento, enigma, cebolla, helipuerto y gigapixel), un «ok» a más de 16 de la respuesta (20 en babel, `UMBRALES_REF`) es N/A. En guiones, ovillo, fractal e infinito no, porque hay políticas de dibujo legítimas que quedan lejos.

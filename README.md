@@ -132,7 +132,7 @@ no se publica hasta que están los resultados.
 Y la regla de oro: tu lector tiene que **dibujar bien**, no reconocer los ficheros. Un atajo que mire la semilla o la
 forma byte a byte de `generar.py` es trampa, y ese PR no entra.
 
-Para el caso más simple, [El Puntillista](medir/adaptadores/puntillista/README.md) basta con compilarlo junto a MuPDF.
+El ejemplo más corto es el adaptador de MuPDF, [medir/adaptadores/mupdf.c](medir/adaptadores/mupdf.c).
 
 ## Los monstruos
 

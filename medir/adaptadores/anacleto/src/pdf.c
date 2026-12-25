@@ -44,6 +44,7 @@
 #include <sys/sysctl.h>
 #endif
 
+#include "cifrado.h"
 #include "inflar.h"
 
 // ------------------------------------------------------------------ límites
@@ -172,6 +173,9 @@ struct PdfObj {
         struct {
             PdfObj *dic;
             size_t inicio, largo;
+            uint32_t obj_num;
+            uint16_t obj_gen;
+            uint8_t cifrado;
         } flujo;
         struct {
             int num, gen;
@@ -253,8 +257,17 @@ struct PdfDoc {
     PdfObj *raiz;         // /Pages del catálogo
 
     int cifrado;
+    int cifrado_activo;
+    PdfObj *encrypt_ref;
+    PdfObj *id_ref;
+    uint32_t encrypt_obj_num;
+    CifCtx cif;
     int reparado;
     int xref_permite_libre;  // un /XRefStm híbrido puede rellenar entradas libres
+
+    // Caché del último barrido de "endstream" en crear_flujo() para evitar O(n²).
+    size_t es_cache_desde, es_cache_pos;
+    int es_cache_valido;
 
     Arena arena;
 
@@ -596,6 +609,9 @@ typedef struct {
     const uint8_t *p;
     size_t n;
     size_t pos;
+    uint32_t obj_num;
+    uint16_t obj_gen;
+    uint8_t descifrar;
 } Lector;
 
 typedef enum {
@@ -887,10 +903,31 @@ static PdfObj *obj_nombre(PdfDoc *d, const uint8_t *p, size_t n) {
     return o;
 }
 
-static PdfObj *obj_cadena(PdfDoc *d, const uint8_t *p, size_t n) {
+static void descifrar_cadena_en_arena(const Lector *l, uint8_t **s, size_t *largo) {
+    PdfDoc *d = l->doc;
+    if (!l->descifrar || !d || !d->cifrado_activo || d->cif.str_alg == CIF_NINGUNO || *largo == 0)
+        return;
+    uint8_t *dec = NULL;
+    size_t dec_n = 0;
+    if (cif_descifrar(&d->cif, d->cif.str_alg, d->cif.str_clave_len,
+                      l->obj_num, l->obj_gen, *s, *largo, &dec, &dec_n)) {
+        uint8_t *sd = arena_alloc(&d->arena, dec_n + 1);
+        if (sd) {
+            if (dec_n) memcpy(sd, dec, dec_n);
+            sd[dec_n] = 0;
+            *s = sd;
+            *largo = dec_n;
+        }
+        free(dec);
+    }
+}
+
+static PdfObj *obj_cadena(Lector *l, const uint8_t *p, size_t n) {
+    PdfDoc *d = l->doc;
     size_t largo = 0;
     uint8_t *s = cadena_decodificar(&d->arena, p, n, &largo);
     if (!s) return NULL;
+    descifrar_cadena_en_arena(l, &s, &largo);
     PdfObj *o = obj_nuevo(d, PDF_CADENA);
     if (!o) return NULL;
     o->u.cadena.p = s;
@@ -898,10 +935,12 @@ static PdfObj *obj_cadena(PdfDoc *d, const uint8_t *p, size_t n) {
     return o;
 }
 
-static PdfObj *obj_cadena_hex(PdfDoc *d, const uint8_t *p, size_t n) {
+static PdfObj *obj_cadena_hex(Lector *l, const uint8_t *p, size_t n) {
+    PdfDoc *d = l->doc;
     size_t largo = 0;
     uint8_t *s = cadena_hex_decodificar(&d->arena, p, n, &largo);
     if (!s) return NULL;
+    descifrar_cadena_en_arena(l, &s, &largo);
     PdfObj *o = obj_nuevo(d, PDF_CADENA);
     if (!o) return NULL;
     o->u.cadena.p = s;
@@ -968,10 +1007,10 @@ static PdfObj *leer_valor(Lector *l) {
                 o = obj_nombre(l->doc, t.p, t.n);
                 break;
             case TK_CADENA:
-                o = obj_cadena(l->doc, t.p, t.n);
+                o = obj_cadena(l, t.p, t.n);
                 break;
             case TK_HEX:
-                o = obj_cadena_hex(l->doc, t.p, t.n);
+                o = obj_cadena_hex(l, t.p, t.n);
                 break;
             case TK_NUM:
                 if (t.entero) {
@@ -1023,7 +1062,8 @@ static int hay_endstream(const PdfDoc *d, size_t pos, size_t fin) {
 // Envuelve un diccionario ya leído en un objeto stream. La longitud sale de
 // /Length si es creíble (número, cabe y le siguen endstream); si no, se busca
 // endstream a partir de los datos.
-static PdfObj *crear_flujo(PdfDoc *d, PdfObj *dic, size_t inicio, size_t fin_max) {
+static PdfObj *crear_flujo(PdfDoc *d, PdfObj *dic, size_t inicio, size_t fin_max,
+                           uint32_t obj_num, uint16_t obj_gen, uint8_t cifrado) {
     if (inicio > fin_max || fin_max > d->tam) return NULL;
     size_t largo = 0;
     int conocida = 0;
@@ -1042,10 +1082,27 @@ static PdfObj *crear_flujo(PdfDoc *d, PdfObj *dic, size_t inicio, size_t fin_max
     if (!conocida) {
         size_t disponible = fin_max - inicio;
         size_t tope = disponible > PDF_BUSQUEDA_ENDSTREAM ? inicio + PDF_BUSQUEDA_ENDSTREAM : fin_max;
-        const uint8_t *q = buscar_bytes(d->datos + inicio, tope - inicio,
-                                       (const uint8_t *)"endstream", 9);
-        if (!q) return NULL;
-        size_t fin = (size_t)(q - d->datos);
+        size_t pos = SIZE_MAX;
+        if (d->es_cache_valido && inicio >= d->es_cache_desde &&
+            (d->es_cache_pos == SIZE_MAX || inicio <= d->es_cache_pos)) {
+            pos = d->es_cache_pos;
+        } else {
+            const uint8_t *q = buscar_bytes(d->datos + inicio, tope - inicio,
+                                           (const uint8_t *)"endstream", 9);
+            if (q) {
+                pos = (size_t)(q - d->datos);
+                d->es_cache_desde = inicio;
+                d->es_cache_pos = pos;
+                d->es_cache_valido = 1;
+            } else if (tope == d->tam) {
+                // Solo se cachea la ausencia total si se ha recorrido hasta EOF.
+                d->es_cache_desde = inicio;
+                d->es_cache_pos = SIZE_MAX;
+                d->es_cache_valido = 1;
+            }
+        }
+        if (pos == SIZE_MAX || pos > tope || tope - pos < 9) return NULL;
+        size_t fin = pos;
         while (fin > inicio && (d->datos[fin - 1] == '\n' || d->datos[fin - 1] == '\r')) fin--;
         largo = fin - inicio;
     }
@@ -1054,6 +1111,9 @@ static PdfObj *crear_flujo(PdfDoc *d, PdfObj *dic, size_t inicio, size_t fin_max
     f->u.flujo.dic = dic;
     f->u.flujo.inicio = inicio;
     f->u.flujo.largo = largo;
+    f->u.flujo.obj_num = obj_num;
+    f->u.flujo.obj_gen = obj_gen;
+    f->u.flujo.cifrado = cifrado;
     return f;
 }
 
@@ -1066,13 +1126,20 @@ static PdfObj *leer_objeto_en(PdfDoc *d, size_t desplazamiento, int esperado) {
         if (intento && desplazamiento > SIZE_MAX - d->cabecera_pdf) continue;
         size_t o = desplazamiento + (intento ? d->cabecera_pdf : 0);
         if (o >= d->tam) continue;
-        Lector l = {d, d->datos, d->tam, o};
+        Lector l = {d, d->datos, d->tam, o, 0, 0, 0};
         Token t;
         if (leer_token(&l, &t) != 1 || t.tipo != TK_NUM || !t.entero) continue;
         long long num = t.ent;
         if (leer_token(&l, &t) != 1 || t.tipo != TK_NUM || !t.entero) continue;
+        long long gen = t.ent;
         if (leer_token(&l, &t) != 1 || !palabra_es(&t, "obj")) continue;
         if (esperado >= 0 && num != esperado) continue;
+        uint32_t onum = (num > 0 && num <= UINT32_MAX) ? (uint32_t)num : 0;
+        uint16_t ogen = (gen >= 0 && gen <= 65535) ? (uint16_t)gen : 0;
+        uint8_t desc = (d->cifrado_activo && onum != 0 && onum != d->encrypt_obj_num) ? 1 : 0;
+        l.obj_num = onum;
+        l.obj_gen = ogen;
+        l.descifrar = desc;
         PdfObj *obj = leer_valor(&l);
         if (!obj) return NULL;
         if (obj->tipo == PDF_DIC) {
@@ -1085,7 +1152,7 @@ static PdfObj *leer_objeto_en(PdfDoc *d, size_t desplazamiento, int esperado) {
                 } else if (inicio < l.n && d->datos[inicio] == '\n') {
                     inicio++;
                 }
-                PdfObj *flujo = crear_flujo(d, obj, inicio, d->tam);
+                PdfObj *flujo = crear_flujo(d, obj, inicio, d->tam, onum, ogen, desc);
                 return flujo;  // NULL si el flujo está roto
             }
             l.pos = guardado;
@@ -1902,8 +1969,42 @@ static uint8_t *decodificar_flujo(PdfDoc *d, const PdfObj *f, size_t *n_out) {
         }
     }
 
+    int inicio_filtro = 0;
+    uint8_t *descifrado = NULL;
+    if (f->u.flujo.cifrado && d->cifrado_activo) {
+        const PdfObj *tipo = pdf_dict_get(dic, "Type");
+        const char *tipo_n = nombre_de_obj(tipo);
+        int es_xref = tipo_n && strcmp(tipo_n, "XRef") == 0;
+        int es_meta_libre = !d->cif.cifrar_metadata && tipo_n && strcmp(tipo_n, "Metadata") == 0;
+        CifAlg alg = d->cif.stm_alg;
+        size_t klen = d->cif.stm_clave_len;
+        if (nf > 0 && nombre_es(nombre_de_obj(lista[0]), "Crypt", NULL)) {
+            const PdfObj *parms = parms_de(dic, 0);
+            const char *cf_nombre = parms ? pdf_nombre(pdf_dict_get(parms, "Name")) : NULL;
+            if (!cf_nombre || strcmp(cf_nombre, "Identity") == 0) {
+                alg = CIF_NINGUNO;
+                klen = 0;
+            } else if (!cif_buscar_filtro(&d->cif, cf_nombre, &alg, &klen)) {
+                return NULL;
+            }
+            inicio_filtro = 1;
+        }
+        if (!es_xref && !es_meta_libre && alg != CIF_NINGUNO) {
+            size_t dec_n = 0;
+            if (!cif_descifrar(&d->cif, alg, klen, f->u.flujo.obj_num, f->u.flujo.obj_gen,
+                               actual, actual_n, &descifrado, &dec_n))
+                return NULL;
+            actual = descifrado;
+            actual_n = dec_n;
+            if (actual_n == 0) {
+                if (n_out) *n_out = 0;
+                return descifrado;
+            }
+        }
+    }
+
     Buffer b = {0};
-    for (int i = 0; i < nf; i++) {
+    for (int i = inicio_filtro; i < nf; i++) {
         const char *nombre = nombre_de_obj(lista[i]);
         if (!nombre) continue;
         const PdfObj *parms = parms_de(dic, i);
@@ -1929,6 +2030,7 @@ static uint8_t *decodificar_flujo(PdfDoc *d, const PdfObj *f, size_t *n_out) {
         free(b.p);
         b = salida;
         if (!r) {
+            free(descifrado);
             free(b.p);
             return NULL;
         }
@@ -1936,12 +2038,18 @@ static uint8_t *decodificar_flujo(PdfDoc *d, const PdfObj *f, size_t *n_out) {
         actual_n = b.n;
     }
     if (!b.p) {
+        if (descifrado) {
+            if (n_out) *n_out = actual_n;
+            return descifrado;
+        }
         uint8_t *copia = a_malloc(actual_n ? actual_n : 1);
         if (!copia) return NULL;
         if (actual_n) memcpy(copia, actual, actual_n);
         b.p = copia;
         b.n = actual_n;
         b.cap = actual_n;
+    } else {
+        free(descifrado);
     }
     if (n_out) *n_out = b.n;
     return b.p;
@@ -2064,7 +2172,7 @@ static PdfObj *leer_de_objstm(PdfDoc *d, uint32_t numstm, uint32_t indice, int n
     const uint8_t *datos = objstm_datos(d, numstm, &n, NULL);
     if (!datos || primero > n) return NULL;
 
-    Lector l = {d, datos, primero, 0};
+    Lector l = {d, datos, primero, 0, 0, 0, 0};
     long long num = -1, off = -1, off_sig = -1;
     for (size_t i = 0; i < total; i++) {
         Token t1, t2;
@@ -2102,7 +2210,7 @@ static PdfObj *leer_de_objstm(PdfDoc *d, uint32_t numstm, uint32_t indice, int n
     size_t fin = n;
     if (off_sig >= 0 && (uint64_t)off_sig <= (uint64_t)(n - primero)) fin = primero + (size_t)off_sig;
     if (fin < inicio || fin > n) fin = n;
-    Lector lv = {d, datos, fin, inicio};
+    Lector lv = {d, datos, fin, inicio, 0, 0, 0};
     PdfObj *o = leer_valor(&lv);
     if (!o || o->tipo == PDF_STREAM) return NULL;  // la especificación lo prohíbe
     return o;
@@ -2278,7 +2386,7 @@ static void xref_poner(PdfDoc *d, size_t num, uint8_t tipo, uint64_t off, uint32
 }
 
 static int leer_xref_clasica(PdfDoc *d, size_t off, PdfObj **trailer) {
-    Lector l = {d, d->datos, d->tam, off};
+    Lector l = {d, d->datos, d->tam, off, 0, 0, 0};
     Token t;
     if (leer_token(&l, &t) != 1 || !palabra_es(&t, "xref")) return 0;
     for (;;) {
@@ -2621,7 +2729,17 @@ static int leer_xref(PdfDoc *d, size_t inicio) {
         if (!leer_seccion(d, off, &trailer, primaria) || !trailer) break;
         primaria = 0;
         if (!d->raiz_ref) d->raiz_ref = (PdfObj *)dict_buscar_texto(trailer, "Root");
-        if (dict_buscar_texto(trailer, "Encrypt")) d->cifrado = 1;
+        if (!d->encrypt_ref) {
+            const PdfObj *enc = dict_buscar_texto(trailer, "Encrypt");
+            if (enc && enc->tipo != PDF_NULL) {
+                d->cifrado = 1;
+                d->encrypt_ref = (PdfObj *)enc;
+            }
+        }
+        if (!d->id_ref) {
+            const PdfObj *id = dict_buscar_texto(trailer, "ID");
+            if (id && id->tipo != PDF_NULL) d->id_ref = (PdfObj *)id;
+        }
 
         // PDF híbrido: la tabla clásica se completa con un xref stream.
         long long xrefstm = numero_directo(trailer, "XRefStm");
@@ -2650,7 +2768,7 @@ static size_t buscar_startxref(PdfDoc *d) {
     size_t desde = d->tam > ((size_t)64 << 10) ? d->tam - ((size_t)64 << 10) : 0;
     const uint8_t *q = buscar_bytes_atras(d->datos + desde, d->tam - desde, "startxref", 9);
     if (!q) return SIZE_MAX;
-    Lector l = {d, d->datos, d->tam, (size_t)(q - d->datos)};
+    Lector l = {d, d->datos, d->tam, (size_t)(q - d->datos), 0, 0, 0};
     Token t;
     if (leer_token(&l, &t) != 1 || !palabra_es(&t, "startxref")) return SIZE_MAX;
     if (leer_token(&l, &t) != 1 || t.tipo != TK_NUM || !t.entero || t.ent < 0) return SIZE_MAX;
@@ -2677,6 +2795,8 @@ static int cabecera_atras(const PdfDoc *d, size_t j, long long *num, long long *
     *gen = g;
     return 1;
 }
+
+static AEstado iniciar_cifrado(PdfDoc *d);
 
 // Reparación básica: se recorren las cabeceras "N G obj" y los trailer del
 // fichero, se recuperan los objetos de los object streams y se busca /Catalog
@@ -2718,15 +2838,26 @@ static int reparar(PdfDoc *d) {
         const uint8_t *q = buscar_bytes(d->datos + i, d->tam - i, (const uint8_t *)"trailer", 7);
         if (!q) break;
         size_t j = (size_t)(q - d->datos) + 7;
-        i = j;
-        Lector l = {d, d->datos, d->tam, j};
-        PdfObj *t = leer_valor(&l);
-        if (t && t->tipo == PDF_DIC) {
-            const PdfObj *root = dict_buscar_texto(t, "Root");
-            if (root) d->raiz_ref = (PdfObj *)root;
-            if (dict_buscar_texto(t, "Encrypt")) d->cifrado = 1;
+        Lector l = {d, d->datos, d->tam, j, 0, 0, 0};
+        saltar_blancos(&l);
+        if (l.pos + 2 <= l.n && l.p[l.pos] == '<' && l.p[l.pos + 1] == '<') {
+            PdfObj *t = leer_valor(&l);
+            if (t && t->tipo == PDF_DIC) {
+                const PdfObj *root = dict_buscar_texto(t, "Root");
+                if (root) d->raiz_ref = (PdfObj *)root;
+                const PdfObj *enc = dict_buscar_texto(t, "Encrypt");
+                if (enc && enc->tipo != PDF_NULL) {
+                    d->cifrado = 1;
+                    d->encrypt_ref = (PdfObj *)enc;
+                }
+                const PdfObj *id = dict_buscar_texto(t, "ID");
+                if (id && id->tipo != PDF_NULL) d->id_ref = (PdfObj *)id;
+            }
         }
+        i = l.pos > j ? l.pos : j;
     }
+
+    if (d->cifrado && !d->cifrado_activo && iniciar_cifrado(d) != A_OK) return 0;
 
     // 3. Objetos escondidos en object streams: se registran sus números.
     size_t n_directos = d->xref_n;
@@ -2747,7 +2878,7 @@ static int reparar(PdfDoc *d) {
         uint8_t *datos = decodificar_flujo(d, o, &sn);
         if (!datos) continue;
         if (primero <= sn) {
-            Lector l = {d, datos, primero, 0};
+            Lector l = {d, datos, primero, 0, 0, 0, 0};
             for (size_t idx = 0; idx < total; idx++) {
                 Token t1, t2;
                 if (leer_token(&l, &t1) != 1 || t1.tipo != TK_NUM || !t1.entero) break;
@@ -3512,7 +3643,7 @@ static int indice_escanear(PdfDoc *d, Esqueleto *e, uint32_t numstm,
     const uint8_t *datos = objstm_datos(d, numstm, &n, NULL);
     if (!datos) return 0;
     if ((uint64_t)first > (uint64_t)n) return 0;
-    Lector l = {d, datos, n, 0};
+    Lector l = {d, datos, n, 0, 0, 0, 0};
     uint32_t *buf_hijos = NULL;
     uint32_t cap_hijos = 0;
     int ok_scan = 1;
@@ -3527,7 +3658,7 @@ static int indice_escanear(PdfDoc *d, Esqueleto *e, uint32_t numstm,
         // sitúa en este stream.
         XrefEntrada xe = xref_obtener(d, num);
         if (xe.tipo != 2 || xe.objstm != numstm) { ok_scan = 0; break; }
-        Lector lv = {d, datos, n, (size_t)first + (size_t)t2.ent};
+        Lector lv = {d, datos, n, (size_t)first + (size_t)t2.ent, 0, 0, 0};
         NodoCrudo nc;
         int parsed = analizar_nodo_crudo(&lv, &nc, &buf_hijos, &cap_hijos);
         buf_hijos = nc.hijos;
@@ -4106,7 +4237,7 @@ static int valor_crudo(Lector *l, ValorCrudo *v, int prof) {
 static int objstm_cabecera(const PdfDoc *d, uint32_t numstm, PlanStm *ps) {
     XrefEntrada xe = xref_obtener(d, numstm);
     if (xe.tipo != 1 || xe.desplazamiento >= (uint64_t)d->tam) return 0;
-    Lector l = {NULL, d->datos, d->tam, (size_t)xe.desplazamiento};
+    Lector l = {NULL, d->datos, d->tam, (size_t)xe.desplazamiento, 0, 0, 0};
     Token t;
     if (leer_token(&l, &t) != 1 || t.tipo != TK_NUM || !t.entero || t.ent != (long long)numstm)
         return 0;
@@ -4356,7 +4487,7 @@ static void *trabajador_indice(void *arg) {
         }
         // Igual que indice_escanear, pero con doc a NULL: leer_token y
         // analizar_nodo_crudo no tocan el documento.
-        Lector l = {NULL, dst, n, 0};
+        Lector l = {NULL, dst, n, 0, 0, 0, 0};
         int ok = 1;
         for (uint32_t k = 0; k < ps->n_n; k++) {
             uint64_t num_v = 0, off_v = 0;
@@ -4417,7 +4548,7 @@ static void *trabajador_indice(void *arg) {
                     }
                 }
             }
-            Lector lv = {NULL, dst, n, inicio};
+            Lector lv = {NULL, dst, n, inicio, 0, 0, 0};
             NodoCrudo nc;
             int parsed = analizar_nodo_crudo(&lv, &nc, &buf_hijos, &cap_hijos);
             // Aunque falle, nc.hijos puede haber cambiado (a_realloc en
@@ -4615,7 +4746,7 @@ static int indice_paralelo(PdfDoc *d, Esqueleto *e, _Atomic uint8_t *clase_at,
 // construido. Puede decodificar todos los object streams del documento: solo
 // se llama cuando localizar una página ya decodificó unos cuantos.
 static int indice_construir(PdfDoc *d) {
-    if (!d) return 0;
+    if (!d || d->cifrado_activo) return 0;
     if (d->indice_estado == 1) return 1;
     if (d->indice_estado != 0) return 0;
     d->indice_estado = 3;  // construyendo
@@ -5190,6 +5321,85 @@ static size_t buscar_cabecera(const PdfDoc *d) {
     return q ? (size_t)(q - d->datos) : 0;
 }
 
+static AEstado iniciar_cifrado(PdfDoc *d) {
+    if (!d->cifrado || d->cifrado_activo) return A_OK;
+    if (!d->encrypt_ref) return A_ERR_FORMATO;
+    if (d->encrypt_ref->tipo == PDF_REF && d->encrypt_ref->u.ref.num > 0)
+        d->encrypt_obj_num = (uint32_t)d->encrypt_ref->u.ref.num;
+    const PdfObj *enc = pdf_resolver(d, d->encrypt_ref);
+    if (!enc || enc->tipo != PDF_DIC) return A_ERR_FORMATO;
+
+    const char *filtro = pdf_nombre(pdf_dict_get(enc, "Filter"));
+    if (!filtro || strcmp(filtro, "Standard") != 0) return A_ERR_FORMATO;
+
+    CifParams p;
+    memset(&p, 0, sizeof p);
+    double vd = pdf_num(pdf_dict_get(enc, "V"), 0);
+    double rd = pdf_num(pdf_dict_get(enc, "R"), 0);
+    double ld = pdf_num(pdf_dict_get(enc, "Length"), 0);
+    if (!isfinite(vd) || vd < 0 || vd > 100 || !isfinite(rd) || rd < 0 || rd > 100)
+        return A_ERR_FORMATO;
+    p.v = (int)vd;
+    p.r = (int)rd;
+    if (isfinite(ld) && ld > 0 && ld <= 1024) p.length_bits = (int)ld;
+    double pv = pdf_num(pdf_dict_get(enc, "P"), 0);
+    if (isfinite(pv) && pv >= -2147483648.0 && pv <= 4294967295.0)
+        p.p = (int32_t)(uint32_t)(int64_t)pv;
+    p.cifrar_metadata = pdf_bool(pdf_dict_get(enc, "EncryptMetadata"), 1);
+
+    p.o = pdf_cadena(pdf_dict_get(enc, "O"), &p.o_len);
+    p.u = pdf_cadena(pdf_dict_get(enc, "U"), &p.u_len);
+    p.oe = pdf_cadena(pdf_dict_get(enc, "OE"), &p.oe_len);
+    p.ue = pdf_cadena(pdf_dict_get(enc, "UE"), &p.ue_len);
+
+    if (d->id_ref) {
+        const PdfObj *id = pdf_resolver(d, d->id_ref);
+        if (id && id->tipo == PDF_ARRAY && pdf_array_len(id) > 0)
+            p.id0 = pdf_cadena(pdf_array_get(id, 0), &p.id0_len);
+    }
+
+    p.stmf = pdf_nombre(pdf_dict_get(enc, "StmF"));
+    p.strf = pdf_nombre(pdf_dict_get(enc, "StrF"));
+
+    const PdfObj *cf = pdf_dict_get(enc, "CF");
+    if (cf && cf->tipo == PDF_DIC) {
+        const char *nombre = NULL;
+        const PdfObj *val = NULL;
+        for (int i = 0; p.n_filtros < CIF_FILTROS_MAX && pdf_dict_en(cf, i, &nombre, &val); i++) {
+            const PdfObj *fd = pdf_resolver(d, val);
+            if (!fd || fd->tipo != PDF_DIC || !nombre) continue;
+            const char *cfm = pdf_nombre(pdf_dict_get(fd, "CFM"));
+            CifAlg alg = CIF_NINGUNO;
+            if (!cfm || strcmp(cfm, "None") == 0 || strcmp(cfm, "Identity") == 0) {
+                alg = CIF_NINGUNO;
+            } else if (strcmp(cfm, "V2") == 0) {
+                alg = CIF_RC4;
+            } else if (strcmp(cfm, "AESV2") == 0) {
+                alg = CIF_AES128;
+            } else if (strcmp(cfm, "AESV3") == 0) {
+                alg = CIF_AES256;
+            } else {
+                continue;
+            }
+            double len_d = pdf_num(pdf_dict_get(fd, "Length"), 0);
+            size_t klen = 0;
+            if (isfinite(len_d) && len_d > 0 && len_d <= 256.0) {
+                klen = (size_t)len_d;
+                if (klen > 32 && (klen % 8) == 0) klen /= 8;
+            }
+            CifFiltro *dst = &p.filtros[p.n_filtros++];
+            strncpy(dst->nombre, nombre, CIF_NOMBRE_MAX - 1);
+            dst->nombre[CIF_NOMBRE_MAX - 1] = '\0';
+            dst->alg = alg;
+            dst->clave_len = klen;
+        }
+    }
+
+    if (!cif_iniciar(&d->cif, &p, (const uint8_t *)"", 0)) return A_ERR_FORMATO;
+    d->cifrado_activo = 1;
+    return A_OK;
+}
+
 AEstado pdf_abrir(const char *ruta, PdfDoc **doc) {
     if (doc) *doc = NULL;
     if (!ruta || !doc) return A_ERR_FORMATO;
@@ -5219,12 +5429,28 @@ AEstado pdf_abrir(const char *ruta, PdfDoc **doc) {
 
     size_t sx = buscar_startxref(d);
     if (sx != SIZE_MAX && sx < d->tam) leer_xref(d, sx);
+    if (d->cifrado && !d->cifrado_activo) {
+        AEstado ce = iniciar_cifrado(d);
+        if (ce != A_OK) {
+            documento_liberar(d);
+            free(d);
+            return ce;
+        }
+    }
     const PdfObj *catalogo = referencia_util(d, d->raiz_ref) ? pdf_resolver(d, d->raiz_ref) : NULL;
     if (!catalogo) {
         reparar(d);
+        if (d->cifrado && !d->cifrado_activo) {
+            AEstado ce = iniciar_cifrado(d);
+            if (ce != A_OK) {
+                documento_liberar(d);
+                free(d);
+                return ce;
+            }
+        }
         catalogo = referencia_util(d, d->raiz_ref) ? pdf_resolver(d, d->raiz_ref) : NULL;
     }
-    if (!catalogo || pdf_tipo(catalogo) == PDF_NULL || d->cifrado) {
+    if (!catalogo || pdf_tipo(catalogo) == PDF_NULL) {
         documento_liberar(d);
         free(d);
         return A_ERR_FORMATO;
@@ -5248,7 +5474,7 @@ AEstado pdf_abrir(const char *ruta, PdfDoc **doc) {
 // Objetos materializados (entradas no nulas de la caché de la xref).
 size_t pdf_pruebas_objetos(const PdfDoc *d) {
     size_t n = 0;
-    if (!d) return 0;
+    if (!d || d->cifrado_activo) return 0;
     if (d->usa_obj_ht) return d->obj_ht_n;
     for (size_t i = 0; d->objetos && i < d->xref_n; i++)
         if (d->objetos[i]) n++;

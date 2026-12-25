@@ -57,6 +57,7 @@
 #include "sombra.h"
 #include "trans.h"
 #include "color.h"
+#include "cmap.h"
 #include "jit.h"
 #include "perfil.h"
 
@@ -192,6 +193,12 @@ typedef struct {
     Fuente *fuente;
     uint8_t *datos;
     SubpxGlifo *subpx;
+    CMap *cmap;
+    uint8_t *cid_a_gid;
+    size_t cid_a_gid_n;
+    int wmode;
+    int simbolica;
+    double dw2[2];
 } FuenteGuardada;
 
 // Función PDF (tipos 0, 2, 3 y 4) ya preparada para evaluarse.
@@ -3626,10 +3633,54 @@ static void fuente_guardada_libre(FuenteGuardada *g) {
     if (g->fuente) fuente_libre(g->fuente);
     free(g->datos);
     free(g->subpx);
+    if (g->cmap) cmap_libre(g->cmap);
+    free(g->cid_a_gid);
     g->objeto = NULL;
     g->fuente = NULL;
     g->datos = NULL;
     g->subpx = NULL;
+    g->cmap = NULL;
+    g->cid_a_gid = NULL;
+    g->cid_a_gid_n = 0;
+    g->wmode = 0;
+    g->simbolica = 0;
+}
+
+static int w2_buscar(const PdfObj *w2, uint32_t cid, double *vx, double *vy, double *wy) {
+    if (!w2 || pdf_tipo(w2) != PDF_ARRAY) return 0;
+    int n = pdf_array_len(w2);
+    for (int i = 0; i + 1 < n;) {
+        const PdfObj *prim = pdf_array_get(w2, i);
+        double c0d = pdf_num(prim, -1);
+        if (!isfinite(c0d) || c0d < 0 || c0d > 1e9) return 0;
+        uint32_t c0 = (uint32_t)c0d;
+        const PdfObj *sig = pdf_array_get(w2, i + 1);
+        if (pdf_tipo(sig) == PDF_ARRAY) {
+            int m = pdf_array_len(sig);
+            if (cid >= c0 && cid < c0 + (uint32_t)(m / 3)) {
+                int j = (int)(cid - c0) * 3;
+                *wy = pdf_num(pdf_array_get(sig, j), *wy);
+                *vx = pdf_num(pdf_array_get(sig, j + 1), *vx);
+                *vy = pdf_num(pdf_array_get(sig, j + 2), *vy);
+                return 1;
+            }
+            i += 2;
+        } else if (i + 4 < n) {
+            double c1d = pdf_num(sig, -1);
+            if (!isfinite(c1d) || c1d < c0d || c1d > 1e9) break;
+            uint32_t c1 = (uint32_t)c1d;
+            if (cid >= c0 && cid <= c1) {
+                *wy = pdf_num(pdf_array_get(w2, i + 2), *wy);
+                *vx = pdf_num(pdf_array_get(w2, i + 3), *vx);
+                *vy = pdf_num(pdf_array_get(w2, i + 4), *vy);
+                return 1;
+            }
+            i += 5;
+        } else {
+            break;
+        }
+    }
+    return 0;
 }
 
 // Fuente del objeto PDF, cargada una sola vez y guardada hasta destruir el
@@ -3681,12 +3732,60 @@ static FuenteGuardada *fuente_guardada_de_objeto(DispositivoAnacleto *d, const P
     }
     if (!f) return NULL;
 
+    int simbolica = 0;
+    if (desc) {
+        int flags = (int)pdf_num(pdf_dict_get(desc, "Flags"), 0);
+        if (flags & 4) simbolica = 1;
+    }
+    if (simbolica) fuente_establecer_simbolica(f, 1);
+
+    CMap *cm = NULL;
+    uint8_t *cid_a_gid = NULL;
+    size_t cid_a_gid_n = 0;
+    int wmode = 0;
+    double dw2[2] = {880.0, -1000.0};
+    const PdfObj *subtipo = pdf_dict_get(obj, "Subtype");
+    const char *nombre_sub = subtipo ? pdf_nombre(subtipo) : NULL;
+    if (nombre_sub && strcmp(nombre_sub, "Type0") == 0) {
+        const PdfObj *enc = pdf_resolver(d->doc, pdf_dict_get(obj, "Encoding"));
+        if (enc && pdf_tipo(enc) == PDF_NOMBRE) {
+            const char *en = pdf_nombre(enc);
+            if (en && strcmp(en, "Identity-V") == 0) cm = cmap_identidad(1);
+            else if (en && strcmp(en, "Identity-H") == 0) cm = cmap_identidad(0);
+        } else if (enc && pdf_tipo(enc) == PDF_STREAM) {
+            size_t cn = 0;
+            uint8_t *cb = pdf_stream(enc, &cn);
+            if (cb) {
+                cm = cmap_parse(cb, cn);
+                free(cb);
+            }
+            if (cm) {
+                const PdfObj *wm = pdf_dict_get(enc, "WMode");
+                if (wm && (int)pdf_num(wm, 0) != 0) wmode = 1;
+            }
+        }
+        if (cm && cmap_wmode(cm)) wmode = 1;
+        const PdfObj *df = pdf_array_get(pdf_dict_get(obj, "DescendantFonts"), 0);
+        if (df) {
+            const PdfObj *mapa = pdf_dict_get(df, "CIDToGIDMap");
+            if (mapa && pdf_tipo(mapa) == PDF_STREAM)
+                cid_a_gid = pdf_stream(mapa, &cid_a_gid_n);
+            const PdfObj *dw2o = pdf_dict_get(df, "DW2");
+            if (dw2o && pdf_tipo(dw2o) == PDF_ARRAY && pdf_array_len(dw2o) >= 2) {
+                dw2[0] = pdf_num(pdf_array_get(dw2o, 0), 880.0);
+                dw2[1] = pdf_num(pdf_array_get(dw2o, 1), -1000.0);
+            }
+        }
+    }
+
     if (d->n_fuentes == d->cap_fuentes) {
         size_t nc = d->cap_fuentes ? d->cap_fuentes * 2 : 4;
         FuenteGuardada *p = a_realloc(d->fuentes, nc * sizeof *p);
         if (!p) {
             fuente_libre(f);
             free(datos);
+            if (cm) cmap_libre(cm);
+            free(cid_a_gid);
             return NULL;
         }
         d->fuentes = p;
@@ -3697,6 +3796,13 @@ static FuenteGuardada *fuente_guardada_de_objeto(DispositivoAnacleto *d, const P
     d->fuentes[idx].fuente = f;
     d->fuentes[idx].datos = datos;
     d->fuentes[idx].subpx = NULL;
+    d->fuentes[idx].cmap = cm;
+    d->fuentes[idx].cid_a_gid = cid_a_gid;
+    d->fuentes[idx].cid_a_gid_n = cid_a_gid_n;
+    d->fuentes[idx].wmode = wmode;
+    d->fuentes[idx].simbolica = simbolica;
+    d->fuentes[idx].dw2[0] = dw2[0];
+    d->fuentes[idx].dw2[1] = dw2[1];
     return &d->fuentes[idx];
 }
 
@@ -3913,22 +4019,35 @@ static void texto(void *base, const Texto *t, const Clip *clip) {
     Color c_relleno = color_con_alfa(t->color, e->opacidad_relleno);
     Color c_trazo = color_con_alfa(t->color, e->opacidad_trazo);
 
-    // Fuentes compuestas: el CID del código se traduce a GID con
-    // /CIDToGIDMap (identidad si falta o es /Identity).
-    uint8_t *cid_a_gid = NULL;
-    size_t cid_a_gid_n = 0;
-    if (compuesta) {
-        const PdfObj *df = pdf_array_get(pdf_dict_get(t->fuente_obj, "DescendantFonts"), 0);
-        const PdfObj *mapa = df ? pdf_dict_get(df, "CIDToGIDMap") : NULL;
-        if (mapa && pdf_tipo(mapa) == PDF_STREAM) cid_a_gid = pdf_stream(mapa, &cid_a_gid_n);
-    }
+    // Fuentes compuestas: reutiliza CMap, CIDToGIDMap y WMode guardados.
+    const PdfObj *df_comp =
+        compuesta ? pdf_array_get(pdf_dict_get(t->fuente_obj, "DescendantFonts"), 0) : NULL;
+    const PdfObj *w2_comp = df_comp ? pdf_dict_get(df_comp, "W2") : NULL;
+    const uint8_t *cid_a_gid = fg ? fg->cid_a_gid : NULL;
+    size_t cid_a_gid_n = fg ? fg->cid_a_gid_n : 0;
+    const CMap *cmap = fg ? fg->cmap : NULL;
+    int wmode = (compuesta && fg) ? fg->wmode : 0;
 
-    double avance = 0;
+    double avance = 0, avance_y = 0;
     for (size_t i = 0; i < t->n;) {
-        int codigo, paso;
-        if (compuesta && i + 1 < t->n) {
-            codigo = ((int)t->cadena[i] << 8) | (int)t->cadena[i + 1];
-            paso = 2;
+        uint32_t cid_val = 0;
+        int codigo, paso, cid_ok = 1;
+        if (compuesta) {
+            if (cmap) {
+                size_t cons = 0;
+                cid_ok = cmap_decodificar(cmap, t->cadena + i, t->n - i, &cid_val, &cons);
+                if (cons == 0) cons = 1;
+                codigo = (int)(cid_val & 0xFFFFu);
+                paso = (int)cons;
+            } else if (i + 1 < t->n) {
+                codigo = ((int)t->cadena[i] << 8) | (int)t->cadena[i + 1];
+                cid_val = (uint32_t)codigo;
+                paso = 2;
+            } else {
+                codigo = t->cadena[i];
+                cid_val = (uint32_t)codigo;
+                paso = 1;
+            }
         } else {
             codigo = t->cadena[i];
             paso = 1;
@@ -4003,20 +4122,38 @@ static void texto(void *base, const Texto *t, const Clip *clip) {
         double av;
         int unicode = 0;
         const char *gn = NULL;
+        double vx = 0, vy = 0, wy = 0;
         if (compuesta) {
-            int gid = codigo;
-            if (cid_a_gid && (size_t)(2 * codigo + 1) < cid_a_gid_n)
-                gid = ((int)cid_a_gid[2 * codigo] << 8) | cid_a_gid[2 * codigo + 1];
+            if (!cid_ok) {
+                i += (size_t)paso;
+                continue;
+            }
+            int gid = (int)cid_val;
+            if (cid_a_gid && cid_val < cid_a_gid_n / 2u)
+                gid = ((int)cid_a_gid[2u * cid_val] << 8) | cid_a_gid[2u * cid_val + 1];
             // Un GID no es un carácter: no se descarta como espacio en blanco.
             res = fuente_glifo_gid(f, gid, &g, &caja);
             av = fuente_avance_gid(f, gid);
             if (!(av > 0)) av = 1.0;
+            if (wmode) {
+                vx = av * 500.0;
+                vy = fg ? fg->dw2[0] : 880.0;
+                wy = fg ? fg->dw2[1] : -1000.0;
+                w2_buscar(w2_comp, cid_val, &vx, &vy, &wy);
+                vx /= 1000.0;
+                vy /= 1000.0;
+                wy /= 1000.0;
+            }
         } else {
             unicode = codigo_unicode(codificacion, codigo);
             gn = dif_o ? diferencia_nombre(t->fuente_obj, codigo) : NULL;
             if (gn) {
                 // El nombre de /Differences manda: no es un espacio en blanco.
                 res = fuente_glifo_nombre(f, gn, &g, &caja);
+                if (res <= 0) res = fuente_glifo(f, unicode, &g, &caja);
+            } else if (fg && fg->simbolica && !enc_o) {
+                int gid = fuente_glifo_por_cod_simbolico(f, codigo);
+                res = gid > 0 ? fuente_glifo_gid(f, gid, &g, &caja) : 0;
                 if (res <= 0) res = fuente_glifo(f, unicode, &g, &caja);
             } else {
                 if (unicode == ' ' || unicode == '\t' || unicode == '\n' ||
@@ -4032,7 +4169,8 @@ static void texto(void *base, const Texto *t, const Clip *clip) {
         if (res > 0) {
             // El avance es una traslación en espacio de texto: se aplica al
             // glifo antes que la matriz de texto.
-            Matriz gm = matriz_mul(traslacion(avance, 0), base_texto);
+            Matriz gm = wmode ? matriz_mul(traslacion(avance - vx, avance_y - vy), base_texto)
+                              : matriz_mul(traslacion(avance, 0), base_texto);
             Rect dev = caja_transformada(caja, gm);
             if (!rect_vacio_p(dev)) {
                 Rect recorte = rect_interseca(dev, recorte_op);
@@ -4084,10 +4222,10 @@ static void texto(void *base, const Texto *t, const Clip *clip) {
             }
         }
         glifo_libre(&g);
-        avance += av;
+        if (wmode) avance_y += wy;
+        else avance += av;
         i += (size_t)paso;
     }
-    free(cid_a_gid);
     // El recorte de texto (Tr 4-7) lo registra el intérprete en su pila de
     // recortes y q/Q lo restaura; el dispositivo no acumula nada.
 }
@@ -4758,15 +4896,27 @@ static int intentar_flate_rgb8_directo(DispositivoAnacleto *d, const PdfObj *obj
     if (!fn || (strcmp(fn, "FlateDecode") != 0 && strcmp(fn, "Fl") != 0)) return 0;
     const PdfObj *dp = pdf_dict_get(obj, "DecodeParms");
     if (!dp) dp = pdf_dict_get(obj, "DP");
+    int predictor = 1;
     if (dp) {
         if (pdf_tipo(dp) == PDF_ARRAY) dp = pdf_array_get(dp, 0);
-        if (dp && pdf_tipo(dp) == PDF_DIC && (int)pdf_num(pdf_dict_get(dp, "Predictor"), 1) > 1)
-            return 0;
+        if (dp && pdf_tipo(dp) == PDF_DIC) {
+            predictor = (int)pdf_num(pdf_dict_get(dp, "Predictor"), 1);
+            if (predictor != 1 && predictor != 2 && !(predictor >= 10 && predictor <= 15))
+                return 0;
+            if (predictor > 1) {
+                if ((int)pdf_num(pdf_dict_get(dp, "Colors"), 1) != 3) return 0;
+                if ((int)pdf_num(pdf_dict_get(dp, "BitsPerComponent"), 8) != 8) return 0;
+            }
+        }
     }
     double sw_d = pdf_num(pdf_dict_get(obj, "Width"), 0);
     double sh_d = pdf_num(pdf_dict_get(obj, "Height"), 0);
     if (!(sw_d >= 1 && sh_d >= 1) || sw_d > 1e8 || sh_d > 1e8) return 0;
     int64_t sw = (int64_t)sw_d, sh = (int64_t)sh_d;
+    if (predictor > 1 && dp && pdf_tipo(dp) == PDF_DIC) {
+        double cols = pdf_num(pdf_dict_get(dp, "Columns"), (double)sw);
+        if ((int64_t)cols != sw) return 0;
+    }
 
     Punto esq[4] = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
     double x0 = 0, x1 = 0, y0 = 0, y1 = 0;
@@ -4794,7 +4944,11 @@ static int intentar_flate_rgb8_directo(DispositivoAnacleto *d, const PdfObj *obj
 
     uint8_t *rgb = a_malloc((size_t)ancho * (size_t)alto * 3u);
     if (!rgb) return 0;
-    int rc_inf = inflar_paralelo_rgb8_reducir(raw, raw_n, 0, hilos, sw, sh, ancho, alto, rgb);
+    int rc_inf = (predictor > 1)
+                     ? inflar_paralelo_rgb8_pred_reducir(raw, raw_n, 0, hilos, sw, sh,
+                                                         predictor, ancho, alto, rgb)
+                     : inflar_paralelo_rgb8_reducir(raw, raw_n, 0, hilos, sw, sh,
+                                                      ancho, alto, rgb);
     if (rc_inf != 0) {
         free(rgb);
         return 0;
@@ -7795,35 +7949,13 @@ static int mascara_pintar(DispositivoAnacleto *d, const PdfObj *smask, Rect zona
     int hay_bbox_local = grupo && (grupo->hay_bbox_local || grupo->mascara);
     Matriz ctm_local = (grupo && grupo->hay_bbox_local) ? grupo->ctm_local
                                                         : matriz_identidad();
-    int usar_ctm_iso = hay_bbox_local &&
-                       ((d->n_grupos > 0 && d->grupos[d->n_grupos - 1].sin_rotar) ||
-                        fabs(ctm.b) > 1e-6 || fabs(ctm.c) > 1e-6);
-    Matriz ajuste;
-    if (usar_ctm_iso) {
-        Matriz form_m = matriz_de_array(pdf_dict_get(form, "Matrix"));
-        ajuste = matriz_mul(form_m, matriz_mul(ctm_local, ctm));
-    } else {
-        double ancho_zona = zona.x1 - zona.x0, alto_zona = zona.y1 - zona.y0;
-        if (!(ancho_zona > 0) || !(alto_zona > 0)) {
-            zona = area;
-            ancho_zona = zona.x1 - zona.x0;
-            alto_zona = zona.y1 - zona.y0;
-        }
-        if (!(ancho_zona > 0) || !(alto_zona > 0))
-            return 0;
-        double sx = ancho_zona / ancho_caja, sy = alto_zona / alto_caja;
-        if (!isfinite(sx) || !isfinite(sy) || sx <= 0 || sy <= 0) return 0;
-        // La y del BBox del formulario crece hacia arriba y la de los píxeles hacia
-        // abajo. Con la página normal la CTM del dispositivo tiene d < 0 (volteo),
-        // así que el borde inferior del formulario es el de arriba de la zona: se
-        // conserva ese signo para no pintar la máscara espejada en vertical.
-        double ty = zona.y0 - caja.y0 * sy;
-        if (ctm.d < 0) {
-            sy = -sy;
-            ty = zona.y1 - caja.y0 * sy;
-        }
-        ajuste = (Matriz){sx, 0, 0, sy, zona.x0 - caja.x0 * sx, ty};
-    }
+    Matriz form_m = matriz_de_array(pdf_dict_get(form, "Matrix"));
+    Matriz ajuste = matriz_mul(form_m, matriz_mul(ctm_local, ctm));
+    int usar_ctm_iso = 1;
+    (void)hay_bbox_local;
+    (void)zona;
+    (void)ancho_caja;
+    (void)alto_caja;
 
     size_t n = 0;
     uint8_t *datos = pdf_stream(form, &n);

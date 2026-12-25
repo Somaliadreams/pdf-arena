@@ -156,6 +156,7 @@ static void escribe_pdf(Buf *b, size_t *off) {
     static const char mascara[] = "0.5 g 0 0 100 100 re f";
     off[6] = b->n;
     b_printf(b, "6 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 200 200] "
+                "/Matrix [0.5 0 0 0.5 0 0] "
                 "/Group << /S /Transparency /CS /DeviceGray >> /Resources << >> "
                 "/Length %zu >>\nstream\n%s\nendstream\nendobj\n",
              sizeof mascara - 1, mascara);

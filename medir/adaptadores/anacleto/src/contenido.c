@@ -2305,10 +2305,22 @@ static void mostrar(Interprete *it, const unsigned char *s, size_t n) {
             codigos++;
         }
     }
-    double tx =
-        (em * e->tam_fuente + e->interletra * codigos + e->interpalabra * espacios) *
-        e->escala_h;
-    e->tm = matriz_mul((Matriz){1, 0, 0, 1, tx, 0}, e->tm);
+    if (compuesta && fuente_vertical(it, e->fuente_obj)) {
+        const PdfObj *df = dget(it, e->fuente_obj, "DescendantFonts");
+        const PdfObj *desc = (df && pdf_tipo(df) == PDF_ARRAY) ? resuelve(it, pdf_array_get(df, 0)) : NULL;
+        double wy = -1000.0;
+        const PdfObj *dw2 = desc ? dget(it, desc, "DW2") : NULL;
+        if (dw2 && pdf_tipo(dw2) == PDF_ARRAY && pdf_array_len(dw2) >= 2)
+            wy = num_de(resuelve(it, pdf_array_get(dw2, 1)), -1000.0);
+        double ty = (wy / 1000.0 * e->tam_fuente + e->interletra) * codigos +
+                    e->interpalabra * espacios;
+        e->tm = matriz_mul((Matriz){1, 0, 0, 1, 0, ty}, e->tm);
+    } else {
+        double tx =
+            (em * e->tam_fuente + e->interletra * codigos + e->interpalabra * espacios) *
+            e->escala_h;
+        e->tm = matriz_mul((Matriz){1, 0, 0, 1, tx, 0}, e->tm);
+    }
 }
 
 static void mostrar_tj(Interprete *it, const Valor *arr) {

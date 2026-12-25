@@ -25,6 +25,7 @@
 #include "imagen.h"
 
 #include "color.h"
+#include "jbig2.h"
 #include "pdf.h"
 
 // Ranuras por hilo. La profundidad la marcan las máscaras anidadas (/SMask o
@@ -368,15 +369,40 @@ AEstado pdf_imagen_fuente(PdfDoc *d, const PdfObj *obj, FuenteImagen *f) {
     uint8_t *datos = pdf_stream(obj, &n);
     if (!datos) return A_ERR_FORMATO;
 
-    // Gancho de integración Wave 2 para WT2C (jbig2.h / jbig2.c):
-    // Cuando `es_jbig2` sea 1, decodificar `datos`/`n` con `jbig2_glob` (si no
-    // es NULL, obtener sus bytes con pdf_stream(jbig2_glob, &ng)), sustituir
-    // `datos`/`n`, liberar los búferes originales y ajustar `f->n_filtros`
-    // (0 si JBIG2Decode era el único filtro pendiente).
     int es_jbig2 = 0;
     const PdfObj *jbig2_glob = jbig2_globals_de(obj, &es_jbig2);
-    (void)es_jbig2;
-    (void)jbig2_glob;
+    if (es_jbig2) {
+        size_t ng = 0;
+        uint8_t *glob = NULL;
+        if (jbig2_glob) {
+            glob = pdf_stream(jbig2_glob, &ng);
+            if (!glob) {
+                free(datos);
+                return A_ERR_FORMATO;
+            }
+        }
+        uint8_t *dec = NULL;
+        int jw = 0, jh = 0, jstride = 0;
+        AEstado je = jbig2_decodificar(datos, n, glob, ng, &dec, &jw, &jh, &jstride);
+        free(glob);
+        free(datos);
+        if (je != A_OK || !dec || jw <= 0 || jh <= 0 || jstride <= 0) {
+            free(dec);
+            return je != A_OK ? je : A_ERR_FORMATO;
+        }
+        size_t total_jb = (size_t)jstride * (size_t)jh;
+        // T.88 usa 1 = negro; PDF /DeviceGray y /ImageMask con /Decode [0 1] esperan 0 = negro.
+        for (size_t k = 0; k < total_jb; k++) dec[k] ^= 0xFFu;
+        datos = dec;
+        n = total_jb;
+        f->bpc = 1;
+        f->ancho = jw;
+        f->alto = jh;
+        if (f->n_filtros > 0) {
+            for (int k = 1; k < f->n_filtros; k++) f->filtros[k - 1] = f->filtros[k];
+            f->n_filtros--;
+        }
+    }
 
     f->datos = datos;
     f->n_datos = n;

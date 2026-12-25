@@ -226,7 +226,7 @@ window.ARENA_INTERACTIVIDAD = {
   },
   {
    "id": "gopdf",
-   "nombre": "goPDF 0.1.5",
+   "nombre": "goPDF 0.1.7",
    "nota": "motor propio en Go puro, sin cgo",
    "autor": "antooro",
    "emoji": null
@@ -1577,20 +1577,20 @@ window.ARENA_INTERACTIVIDAD = {
    "dibujo": {}
   },
   "gopdf": {
-   "inter": 0.6213,
+   "inter": 0.9032,
    "ms": {
-    "pasar": 10.65,
-    "abrir": 12.38,
-    "ampliar": 25.55,
-    "scroll": 2.07,
-    "salto": 4.47,
-    "zoom": 12.74,
-    "gigante": 2456.42
+    "pasar": 2.97,
+    "abrir": 5.61,
+    "ampliar": 12.45,
+    "scroll": 1.8,
+    "salto": 3.98,
+    "zoom": 14.06,
+    "gigante": 261.25
    },
    "p90": {
-    "pasar": 43.82,
-    "abrir": 69.33,
-    "ampliar": 157.47
+    "pasar": 12.29,
+    "abrir": 15.03,
+    "ampliar": 42.6
    },
    "malas": {
     "pasar": [
@@ -1602,21 +1602,21 @@ window.ARENA_INTERACTIVIDAD = {
      57
     ],
     "ampliar": [
-     1,
+     0,
      60
     ]
    },
    "notas": {
-    "pasar": 0.5906,
-    "abrir": 0.6011,
-    "ampliar": 0.4306,
-    "scroll": 0.9893,
+    "pasar": 0.8732,
+    "abrir": 0.937,
+    "ampliar": 0.8025,
+    "scroll": 1.0,
     "salto": 1.0,
     "zoom": 1.0,
-    "gigante": 0.4625
+    "gigante": 1.0
    },
-   "abrir": 0.45,
-   "zoom1000": 4.4,
+   "abrir": 1.47,
+   "zoom1000": 3.55,
    "estados": {
     "scroll": "ok",
     "zoom": "ok",

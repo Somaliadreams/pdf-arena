@@ -82,7 +82,7 @@
         <li><strong>保真度</strong>：在有可计算答案的页面上，画得离正确答案有多近。没画出来（报错、崩溃、超时）或画错的一律算零分。奖励的是<em>画得对</em>，不是跑得快；不少成熟引擎对这些怪兽只求“差不多得了”，分数自然难看。</li>
         <li><a href="#estabilidad"><strong>稳定性</strong></a>：面对<em>恶意</em> PDF（故意弄坏的那种）会怎样。统计 127 个用例里它能扛住多少个：不崩、不卡死、不把内存吃光。</li>
         <li><a href="#conformidad"><strong>符合度</strong></a>：ISO 32000 的特性里，它真正能画出多少项，用的是最小的合法 PDF（共 99 项）。这就是<em>广度</em>，也是 20 年老引擎和一天速成引擎之间的分水岭。</li>
-      </ul><p class="meta">数字说话：最强的那位画对了 <strong>16</strong>/16 项测试；最较真的那位保真度达 <strong>99%</strong>；最丝滑的那位交互性拿到 <strong>87%</strong>；<strong>10</strong> 款阅读器把 99 项特性全部画出；<strong>11</strong> 款扛住了全部 127 个恶意用例。按<strong>总分</strong>排序：其他五个维度的平均值乘以基本功（普通和真实）；点列名按该列排序，点数字直达完整表格。</p></details>
+      </ul><p class="meta">数字说话：最强的那位画对了 <strong>16</strong>/16 项测试；最较真的那位保真度达 <strong>99%</strong>；最丝滑的那位交互性拿到 <strong>90%</strong>；<strong>11</strong> 款阅读器把 99 项特性全部画出；<strong>12</strong> 款扛住了全部 127 个恶意用例。按<strong>总分</strong>排序：其他五个维度的平均值乘以基本功（普通和真实）；点列名按该列排序，点数字直达完整表格。</p></details>
     <div class="desliza"><table class="resumen panorama">
       <thead>
         <tr>
@@ -98,6 +98,16 @@
         </tr>
       </thead>
       <tbody><tr>
+      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/antooro/goPDF" target="_blank" rel="noopener" title="引擎仓库">goPDF 0.1.7</a> <a class="autor" href="https://github.com/antooro" target="_blank" rel="noopener">(antooro)</a></th>
+      <td class="centro media" title="其他五个维度平均 97.8% × 基本功 100.0%（普通和真实）">97.8%</td>
+      <td class="centro bien"><a href="#corrientes">320/320</a></td>
+      <td class="centro media"><a href="#reales" title="真实 PDF 的 3245 页中，有 3245 页与成熟阅读器画得一样">100%</a></td>
+      <td class="centro bien"><a href="#rendimiento">16/16</a></td>
+      <td class="centro media"><a href="#interactividad" title="在普通文档和巨型文档里翻页、打开和放大的流畅度">90%</a></td>
+      <td class="centro media" title="与正确答案的平均接近度：14 个有答案的页面中画对了 14 个，其余算零分">99%</td>
+      <td class="centro bien"><a href="#estabilidad">127/127</a></td>
+      <td class="centro bien"><a href="#conformidad">99/99</a></td>
+    </tr><tr>
       <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/byneur/pelicanopdf" target="_blank" rel="noopener" title="引擎仓库">PelicanoPDF 0.1.0</a> <a class="autor" href="https://github.com/byneur" target="_blank" rel="noopener">(byneur)</a></th>
       <td class="centro media" title="其他五个维度平均 97.0% × 基本功 100.0%（普通和真实）">97.0%</td>
       <td class="centro bien"><a href="#corrientes">320/320</a></td>
@@ -188,16 +198,6 @@
       <td class="centro bien"><a href="#estabilidad">123/127</a></td>
       <td class="centro bien"><a href="#conformidad">99/99</a></td>
     </tr><tr>
-      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/antooro/goPDF" target="_blank" rel="noopener" title="引擎仓库">goPDF 0.1.5</a> <a class="autor" href="https://github.com/antooro" target="_blank" rel="noopener">(antooro)</a></th>
-      <td class="centro media" title="其他五个维度平均 91.3% × 基本功 99.8%（普通和真实）">91.1%</td>
-      <td class="centro bien"><a href="#corrientes">320/320</a></td>
-      <td class="centro media"><a href="#reales" title="真实 PDF 的 3245 页中，有 3231 页与成熟阅读器画得一样">99.6%</a></td>
-      <td class="centro bien"><a href="#rendimiento">16/16</a></td>
-      <td class="centro media"><a href="#interactividad" title="在普通文档和巨型文档里翻页、打开和放大的流畅度">62%</a></td>
-      <td class="centro media" title="与正确答案的平均接近度：14 个有答案的页面中画对了 14 个，其余算零分">97%</td>
-      <td class="centro bien"><a href="#estabilidad">125/127</a></td>
-      <td class="centro bien"><a href="#conformidad">98/99</a></td>
-    </tr><tr>
       <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/devruso-php-caca/pdf-arena/tree/main/medir/adaptadores/churro" target="_blank" rel="noopener" title="引擎仓库">Churro (con chocolate) 2.2 (PHP 8.6.0)</a> <a class="autor" href="https://github.com/williamgds" target="_blank" rel="noopener">(williamgds)</a></th>
       <td class="centro media" title="其他五个维度平均 91.2% × 基本功 98.9%（普通和真实）">90.2%</td>
       <td class="centro bien"><a href="#corrientes">315/320</a></td>
@@ -227,7 +227,7 @@
         <button type="button" data-radar="todos" aria-pressed="false">全部显示</button>
       </div>
     </div>
-    <div class="radar-uno-wrap"><div class="radar-uno"></div><ul class="radar-leg"><li class="radar-leg-it" data-radar-lector="pelicanopdf" title="点击在图中显示或隐藏"><button type="button" aria-pressed="true"><i></i>PelicanoPDF 0.1.0 <span>97.0%</span></button></li><li class="radar-leg-it" data-radar-lector="fiuuboom" title="点击在图中显示或隐藏"><button type="button" aria-pressed="true"><i></i>Fiuu-Boom 0.3.0 <span>96.6%</span></button></li><li class="radar-leg-it" data-radar-lector="h1st0ry" title="点击在图中显示或隐藏"><button type="button" aria-pressed="true"><i style="background:#c9a400"></i>H1st0ry 0.1.5 <span>96.1%</span></button></li><li class="radar-leg-it" data-radar-lector="darkline" title="点击在图中显示或隐藏"><button type="button" aria-pressed="true"><i></i>Darkline 64817ac <span>95.1%</span></button></li><li class="radar-leg-it" data-radar-lector="sangria" title="点击在图中显示或隐藏"><button type="button" aria-pressed="true"><i style="background:#8a8a8a"></i>Sangría 0.1.1 <span>94.3%</span></button></li></ul></div>
+    <div class="radar-uno-wrap"><div class="radar-uno"></div><ul class="radar-leg"><li class="radar-leg-it" data-radar-lector="gopdf" title="点击在图中显示或隐藏"><button type="button" aria-pressed="true"><i></i>goPDF 0.1.7 <span>97.8%</span></button></li><li class="radar-leg-it" data-radar-lector="pelicanopdf" title="点击在图中显示或隐藏"><button type="button" aria-pressed="true"><i></i>PelicanoPDF 0.1.0 <span>97.0%</span></button></li><li class="radar-leg-it" data-radar-lector="fiuuboom" title="点击在图中显示或隐藏"><button type="button" aria-pressed="true"><i style="background:#c9a400"></i>Fiuu-Boom 0.3.0 <span>96.6%</span></button></li><li class="radar-leg-it" data-radar-lector="h1st0ry" title="点击在图中显示或隐藏"><button type="button" aria-pressed="true"><i></i>H1st0ry 0.1.5 <span>96.1%</span></button></li><li class="radar-leg-it" data-radar-lector="darkline" title="点击在图中显示或隐藏"><button type="button" aria-pressed="true"><i style="background:#8a8a8a"></i>Darkline 64817ac <span>95.1%</span></button></li></ul></div>
     <ul class="leyenda">
       <li><span class="bien" style="padding:0 .3em">N/M</span> 该维度通过的测试数（越多越好） · <span class="lim">—</span> 该维度没测它</li>
       <li><strong>保真度</strong>：与正确答案的接近百分比；没画出来或画错的算零分</li>

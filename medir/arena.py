@@ -662,20 +662,33 @@ def contexto(cmd=None):
     carga = round(os.getloadavg()[0], 1)
     c = {'carga': carga}
     exe = next((a for a in cmd or [] if a.startswith(LECT + os.sep) and os.path.isfile(a)), None)
-    if exe:
-        clave = (exe, os.path.getmtime(exe))
+    guiones = [f for a in cmd or [] if a.startswith(ADAPT + os.sep) for f in _guiones(a)]
+    if exe or guiones:
+        clave = tuple((f, os.path.getmtime(f)) for f in ([exe] if exe else []) + guiones)
         if clave not in _HUELLAS:
             # en los de bin-asan, las de los símbolos de depuración
-            if exe.startswith(BIN + os.sep) and (perdidas := rutas_perdidas(exe)):
+            if exe and exe.startswith(BIN + os.sep) and (perdidas := rutas_perdidas(exe)):
                 raise SystemExit(f'{os.path.relpath(exe, RAIZ)} busca ficheros en {perdidas[0]}, que ya no existe: se compiló '
                                  f'en una copia que se borró. Hay que recompilarlo aquí (python3 medir/arena.py compilar)')
-            with open(exe, 'rb') as f:
-                _HUELLAS[clave] = hashlib.file_digest(f, 'sha256').hexdigest()[:12]
+            h = hashlib.sha256()
+            for ruta, _ in clave:
+                with open(ruta, 'rb') as f:
+                    h.update(f.read() if len(clave) == 1 else hashlib.file_digest(f, 'sha256').digest())
+            _HUELLAS[clave] = h.hexdigest()[:12]
         c['binario'] = _HUELLAS[clave]
     return c
 
 
 _HUELLAS = {}
+
+
+def _guiones(ruta):
+    """Lo que ejecuta un lector que es un guion: el fichero o, si tiene carpeta propia en adaptadores/, todos los de esa carpeta.
+    Sin esto, la huella de Churro era la de PHP, y dos versiones suyas parecían la misma."""
+    d = os.path.dirname(ruta)
+    if d == ADAPT:
+        return [ruta]
+    return sorted(os.path.join(c, f) for c, _, fs in os.walk(d) for f in fs if not f.startswith('.') and os.path.basename(c) != 'compilado')
 
 
 def rutas_perdidas(exe):

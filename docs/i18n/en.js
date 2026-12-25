@@ -546,7 +546,7 @@
     parientes: {
       'sumatrapdf:mupdf': "a MuPDF 1.27 with changes of its own",
       'sioyek:mupdf': "MuPDF 1.20.0",
-      'puntillista:mupdf': "MuPDF opens the document and draws whatever it doesn't recognise",
+      'puntillista:kriptapdf': "its 53b5cea version, with different coverage code for dense paths",
       'quijote:mupdf': "MuPDF draws whatever its own engines can't solve",
       'asscii:mupdf': "MuPDF reads the page and it turns it into letters",
       'tinta:mupdf': "MuPDF for everyday work and an engine of its own for the huge stuff",

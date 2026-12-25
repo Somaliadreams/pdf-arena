@@ -546,7 +546,7 @@
     parientes: {
       'sumatrapdf:mupdf': "um MuPDF 1.27 com alterações próprias",
       'sioyek:mupdf': "MuPDF 1.20.0",
-      'puntillista:mupdf': "o MuPDF abre o documento e desenha o que ele não reconhece",
+      'puntillista:kriptapdf': "a sua versão 53b5cea, com outra cobertura para os traçados densos",
       'quijote:mupdf': "o MuPDF desenha o que os seus motores próprios não resolvem",
       'asscii:mupdf': "o MuPDF lê a página e ele converte-a em letras",
       'tinta:mupdf': "o MuPDF para o dia a dia e um motor próprio para o que é enorme",

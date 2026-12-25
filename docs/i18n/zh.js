@@ -546,7 +546,7 @@
     parientes: {
       'sumatrapdf:mupdf': "自带改动的 MuPDF 1.27",
       'sioyek:mupdf': "MuPDF 1.20.0",
-      'puntillista:mupdf': "MuPDF 打开文档，并画出它认不出的内容",
+      'puntillista:kriptapdf': "它的 53b5cea 版，密集路径的覆盖计算另写一套",
       'quijote:mupdf': "它自己的引擎搞不定的，由 MuPDF 来画",
       'asscii:mupdf': "MuPDF 读取页面，它再把页面变成字符",
       'tinta:mupdf': "日常用 MuPDF，巨型文件用自己的引擎",

@@ -873,6 +873,8 @@ static void predictor_png(uint8_t *fila, const uint8_t *anterior, int64_t n, int
 // Predictor TIFF (2): diferencia horizontal por muestra, módulo 2^bpc.
 static unsigned muestra_bits(const uint8_t *fila, int64_t indice, int bpc) {
     switch (bpc) {
+    case 16:
+        return ((unsigned)fila[indice * 2] << 8) | (unsigned)fila[indice * 2 + 1];
     case 8:
         return fila[indice];
     case 4:
@@ -887,6 +889,10 @@ static unsigned muestra_bits(const uint8_t *fila, int64_t indice, int bpc) {
 
 static void pon_bits(uint8_t *fila, int64_t indice, int bpc, unsigned v) {
     switch (bpc) {
+    case 16:
+        fila[indice * 2] = (uint8_t)((v >> 8) & 0xffu);
+        fila[indice * 2 + 1] = (uint8_t)(v & 0xffu);
+        break;
     case 8:
         fila[indice] = (uint8_t)v;
         break;
@@ -1134,14 +1140,15 @@ static void fila_a_rgb(const FuenteImagen *f, const uint8_t *fila, int64_t ancho
 static AEstado fuente_validar(const FuenteImagen *f) {
     if (!f || f->ancho <= 0 || f->alto <= 0) return A_ERR_FORMATO;
     if (f->ancho > INT32_MAX || f->alto > INT32_MAX) return A_ERR_LIMITE;
-    if (!(f->bpc == 1 || f->bpc == 2 || f->bpc == 4 || f->bpc == 8)) return A_ERR_FORMATO;
+    if (!(f->bpc == 1 || f->bpc == 2 || f->bpc == 4 || f->bpc == 8 || f->bpc == 16))
+        return A_ERR_FORMATO;
     if (f->mascara) {
         if (f->bpc != 1) return A_ERR_FORMATO;
     } else if (!(f->componentes == 1 || f->componentes == 3 || f->componentes == 4)) {
         return A_ERR_FORMATO;
     }
     if (f->indexed) {
-        if (f->componentes != 1) return A_ERR_FORMATO;
+        if (f->componentes != 1 || f->bpc > 8) return A_ERR_FORMATO;
         if (f->n_entradas < 1 || f->n_entradas > 256) return A_ERR_FORMATO;
         if (!f->paleta) return A_ERR_FORMATO;
         // La paleta la reserva el puente: n_paleta dice cuántos bytes hay.
@@ -1413,6 +1420,7 @@ static AEstado reducir_dct(const FuenteImagen *f, int64_t ancho_dst, int64_t alt
     Flujo *flujos = NULL;
     Jpeg *j = NULL;
     uint8_t *fila = NULL;
+    uint8_t *fila_cmyk = NULL;
     uint8_t *fila_alfa = NULL;
     uint64_t *acc = NULL, *ncelda = NULL;
     int64_t *x0 = NULL, *x1 = NULL;
@@ -1442,8 +1450,9 @@ static AEstado reducir_dct(const FuenteImagen *f, int64_t ancho_dst, int64_t alt
         res = A_ERR_FORMATO;
         goto fin_dct;
     }
+    int cmyk_crudo = jpeg_componentes(j) == 4 && f->componentes == 4;
     int jw = jpeg_ancho(j), jh = jpeg_alto(j);
-    if (jw <= 0 || jh <= 0 || (uint64_t)jw * 3 > IMAGEN_MAX_FILA) {
+    if (jw <= 0 || jh <= 0 || (uint64_t)jw * (cmyk_crudo ? 4u : 3u) > IMAGEN_MAX_FILA) {
         res = A_ERR_LIMITE;
         goto fin_dct;
     }
@@ -1453,18 +1462,25 @@ static AEstado reducir_dct(const FuenteImagen *f, int64_t ancho_dst, int64_t alt
     }
     if (cuenta) {
         cuenta->pixeles = (uint64_t)jw * (uint64_t)jh;
-        cuenta->bytes = cuenta->pixeles * 3;
+        cuenta->bytes = cuenta->pixeles * (cmyk_crudo ? 4u : 3u);
     }
 
     int con_alfa = alfa != NULL;
-    int comun = decodifica_identidad(f) && !f->clave_color && !como_alfa;
+    int comun = !cmyk_crudo && decodifica_identidad(f) && !f->clave_color && !como_alfa;
+    FuenteImagen fc = *f;
+    if (cmyk_crudo) {
+        fc.espacio = IM_ESPACIO_CMYK;
+        fc.bpc = 8;
+        fila_cmyk = a_malloc((size_t)jw * 4);
+    }
     fila = a_malloc((size_t)jw * 3);
     if (con_alfa) fila_alfa = a_malloc((size_t)jw);
     acc = a_calloc((size_t)ancho_dst * 4, sizeof(uint64_t));
     ncelda = a_calloc((size_t)ancho_dst, sizeof(uint64_t));
     x0 = a_malloc((size_t)ancho_dst * sizeof(int64_t));
     x1 = a_malloc((size_t)ancho_dst * sizeof(int64_t));
-    if (!fila || (con_alfa && !fila_alfa) || !acc || !ncelda || !x0 || !x1) {
+    if ((cmyk_crudo && !fila_cmyk) || !fila || (con_alfa && !fila_alfa) ||
+        !acc || !ncelda || !x0 || !x1) {
         res = A_ERR_MEMORIA;
         goto fin_dct;
     }
@@ -1488,11 +1504,19 @@ static AEstado reducir_dct(const FuenteImagen *f, int64_t ancho_dst, int64_t alt
             fila_dst++;
             fin_caja = (fila_dst + 1) * jh / alto_dst;
         }
-        if (jpeg_filas(j, y, y + 1, fila) != 1) {
-            res = A_ERR_FORMATO;
-            break;
+        if (cmyk_crudo) {
+            if (jpeg_filas_cmyk(j, y, y + 1, fila_cmyk) != 1) {
+                res = A_ERR_FORMATO;
+                break;
+            }
+            fila_a_rgb(&fc, fila_cmyk, jw, fila, fila_alfa, como_alfa, NULL);
+        } else {
+            if (jpeg_filas(j, y, y + 1, fila) != 1) {
+                res = A_ERR_FORMATO;
+                break;
+            }
+            if (!comun) jpeg_ajustar_fila(f, fila, jw, fila_alfa, como_alfa);
         }
-        if (!comun) jpeg_ajustar_fila(f, fila, jw, fila_alfa, como_alfa);
         if (comun) {
             for (int64_t tx = 0; tx < ancho_dst; tx++) {
                 uint64_t sr, sg, sb;
@@ -1554,6 +1578,7 @@ fin_dct:
     jpeg_libre(j);
     free(tmp);
     free(flujos);
+    free(fila_cmyk);
     free(fila);
     free(fila_alfa);
     free(acc);
@@ -1749,6 +1774,55 @@ static void multiplicar_alfa(uint8_t *alfa, const uint8_t *m, size_t n) {
     for (size_t i = 0; i < n; i++) alfa[i] = (uint8_t)((alfa[i] * m[i] + 127) / 255);
 }
 
+static uint8_t redondo255(double v);
+
+// Re-muestrea un plano RGB (3 B/px) o alfa (1 B/px) de sw x sh a dw x dh.
+// bilineal=1 alinea centros de píxel (como imagen_dibujar_reducida);
+// bilineal=0 usa vecino más cercano para preservar bordes duros de /Mask.
+static void remuestrear_plano(const uint8_t *src, int sw, int sh,
+                              uint8_t *dst, int dw, int dh, int canales, int bilineal) {
+    if (sw == dw && sh == dh) {
+        memcpy(dst, src, (size_t)dw * (size_t)dh * (size_t)canales);
+        return;
+    }
+    if (!bilineal || (sw == 1 && sh == 1)) {
+        for (int y = 0; y < dh; y++) {
+            int sy = (int)((int64_t)y * sh / dh);
+            for (int x = 0; x < dw; x++) {
+                int sx = (int)((int64_t)x * sw / dw);
+                const uint8_t *p = src + ((size_t)sy * (size_t)sw + (size_t)sx) * (size_t)canales;
+                uint8_t *q = dst + ((size_t)y * (size_t)dw + (size_t)x) * (size_t)canales;
+                for (int c = 0; c < canales; c++) q[c] = p[c];
+            }
+        }
+        return;
+    }
+    for (int y = 0; y < dh; y++) {
+        double fy = ((double)y + 0.5) * (double)sh / (double)dh - 0.5;
+        if (fy < 0.0) fy = 0.0;
+        if (fy > (double)(sh - 1)) fy = (double)(sh - 1);
+        int y0 = (int)fy, y1 = y0 + 1 < sh ? y0 + 1 : y0;
+        double dy = fy - (double)y0, iy = 1.0 - dy;
+        for (int x = 0; x < dw; x++) {
+            double fx = ((double)x + 0.5) * (double)sw / (double)dw - 0.5;
+            if (fx < 0.0) fx = 0.0;
+            if (fx > (double)(sw - 1)) fx = (double)(sw - 1);
+            int x0 = (int)fx, x1 = x0 + 1 < sw ? x0 + 1 : x0;
+            double dx = fx - (double)x0, ix = 1.0 - dx;
+            const uint8_t *p00 = src + ((size_t)y0 * (size_t)sw + (size_t)x0) * (size_t)canales;
+            const uint8_t *p10 = src + ((size_t)y0 * (size_t)sw + (size_t)x1) * (size_t)canales;
+            const uint8_t *p01 = src + ((size_t)y1 * (size_t)sw + (size_t)x0) * (size_t)canales;
+            const uint8_t *p11 = src + ((size_t)y1 * (size_t)sw + (size_t)x1) * (size_t)canales;
+            uint8_t *q = dst + ((size_t)y * (size_t)dw + (size_t)x) * (size_t)canales;
+            for (int c = 0; c < canales; c++) {
+                double v = ix * iy * p00[c] + dx * iy * p10[c] +
+                           ix * dy * p01[c] + dx * dy * p11[c];
+                q[c] = redondo255(v);
+            }
+        }
+    }
+}
+
 AEstado imagen_decodificar_con(const FuenteImagen *f, int ancho, int alto,
                                ImagenReducida *salida, CuentaImagen *cuenta) {
     if (!salida) return A_ERR_FORMATO;
@@ -1757,10 +1831,29 @@ AEstado imagen_decodificar_con(const FuenteImagen *f, int ancho, int alto,
     if (e != A_OK) return e;
     if (ancho < 1) ancho = 1;
     if (alto < 1) alto = 1;
-    if ((int64_t)ancho > f->ancho) ancho = (int)f->ancho;
-    if ((int64_t)alto > f->alto) alto = (int)f->alto;
 
-    uint64_t npix64 = (uint64_t)ancho * (uint64_t)alto;
+    // Cada plano (imagen base, /SMask, /Mask) se reduce a su propia resolución
+    // acotada al destino pedido; la salida toma el máximo de ellas (siempre
+    // <= ancho x alto), de modo que una máscara fina sobre una imagen pequeña
+    // conserva su detalle y una pareja cruzada 1x65536 / 65536x1 no explota.
+    int bw = (int64_t)ancho > f->ancho ? (int)f->ancho : ancho;
+    int bh = (int64_t)alto > f->alto ? (int)f->alto : alto;
+    int ow = bw, oh = bh;
+    int sw = 0, sh = 0, mw = 0, mh = 0;
+    if (f->smask && f->smask->ancho > 0 && f->smask->alto > 0) {
+        sw = (int64_t)ancho > f->smask->ancho ? (int)f->smask->ancho : ancho;
+        sh = (int64_t)alto > f->smask->alto ? (int)f->smask->alto : alto;
+        if (sw > ow) ow = sw;
+        if (sh > oh) oh = sh;
+    }
+    if (f->mascara_dura && f->mascara_dura->ancho > 0 && f->mascara_dura->alto > 0) {
+        mw = (int64_t)ancho > f->mascara_dura->ancho ? (int)f->mascara_dura->ancho : ancho;
+        mh = (int64_t)alto > f->mascara_dura->alto ? (int)f->mascara_dura->alto : alto;
+        if (mw > ow) ow = mw;
+        if (mh > oh) oh = mh;
+    }
+
+    uint64_t npix64 = (uint64_t)ow * (uint64_t)oh;
     if (npix64 > SIZE_MAX / 3) return A_ERR_MEMORIA;
     size_t npix = (size_t)npix64;
     uint8_t *rgb = a_malloc(npix * 3);
@@ -1777,44 +1870,105 @@ AEstado imagen_decodificar_con(const FuenteImagen *f, int ancho, int alto,
 
     CuentaImagen c = {0, 0};
     if (f->smask) {
-        e = reducir_fuente(f->smask, ancho, alto, NULL, alfa, 1, NULL);
+        if (sw == ow && sh == oh) {
+            e = reducir_fuente(f->smask, ow, oh, NULL, alfa, 1, NULL);
+        } else if (sw > 0 && sh > 0) {
+            uint8_t *tmp = a_malloc((size_t)sw * (size_t)sh);
+            if (!tmp) {
+                e = A_ERR_MEMORIA;
+                goto fin;
+            }
+            e = reducir_fuente(f->smask, sw, sh, NULL, tmp, 1, NULL);
+            if (e == A_OK) remuestrear_plano(tmp, sw, sh, alfa, ow, oh, 1, 1);
+            free(tmp);
+        } else {
+            e = reducir_fuente(f->smask, ow, oh, NULL, alfa, 1, NULL);
+        }
         if (e != A_OK) goto fin;
     }
     if (f->mascara || f->clave_color) {
-        uint8_t *propia = a_malloc(npix);
-        if (!propia) {
+        size_t bpix = (size_t)bw * (size_t)bh;
+        if (bw == ow && bh == oh) {
+            uint8_t *propia = a_malloc(npix);
+            if (!propia) {
+                e = A_ERR_MEMORIA;
+                goto fin;
+            }
+            e = reducir_fuente(f, ow, oh, rgb, propia, 0, &c);
+            if (e == A_OK) multiplicar_alfa(alfa, propia, npix);
+            free(propia);
+        } else {
+            uint8_t *brgb = a_malloc(bpix * 3);
+            uint8_t *balfa = a_malloc(bpix);
+            uint8_t *propia = a_malloc(npix);
+            if (!brgb || !balfa || !propia) {
+                free(brgb);
+                free(balfa);
+                free(propia);
+                e = A_ERR_MEMORIA;
+                goto fin;
+            }
+            e = reducir_fuente(f, bw, bh, brgb, balfa, 0, &c);
+            if (e == A_OK) {
+                remuestrear_plano(brgb, bw, bh, rgb, ow, oh, 3, 1);
+                remuestrear_plano(balfa, bw, bh, propia, ow, oh, 1, !f->mascara);
+                multiplicar_alfa(alfa, propia, npix);
+            }
+            free(brgb);
+            free(balfa);
+            free(propia);
+        }
+        if (e != A_OK) goto fin;
+    } else if (bw == ow && bh == oh) {
+        e = reducir_fuente(f, ow, oh, rgb, NULL, 0, &c);
+        if (e != A_OK) goto fin;
+    } else {
+        uint8_t *brgb = a_malloc((size_t)bw * (size_t)bh * 3);
+        if (!brgb) {
             e = A_ERR_MEMORIA;
             goto fin;
         }
-        e = reducir_fuente(f, ancho, alto, rgb, propia, 0, &c);
-        if (e == A_OK) multiplicar_alfa(alfa, propia, npix);
-        free(propia);
-        if (e != A_OK) goto fin;
-    } else {
-        e = reducir_fuente(f, ancho, alto, rgb, NULL, 0, &c);
+        e = reducir_fuente(f, bw, bh, brgb, NULL, 0, &c);
+        if (e == A_OK) remuestrear_plano(brgb, bw, bh, rgb, ow, oh, 3, 1);
+        free(brgb);
         if (e != A_OK) goto fin;
     }
     if (f->mascara_dura) {
+        // ISO 32000 §8.9.6.4: /Mask es un esténcil implícito de 1 bit
+        // (muestra 0 pinta, 1 oculta, respetando su /Decode).
+        FuenteImagen md = *f->mascara_dura;
+        md.mascara = 1;
+        md.bpc = 1;
+        md.relleno = (Color){0.f, 0.f, 0.f, 1.f};
         uint8_t *propia = a_malloc(npix);
         if (!propia) {
             e = A_ERR_MEMORIA;
             goto fin;
         }
-        // Si la /Mask declara menos tamaño que la imagen, lo que no cubre se
-        // queda visible (la máscara no apaga nada).
         memset(propia, 255, npix);
-        // La /Mask se lee como cobertura (su muestra es el alfa, con su
-        // /Decode), no como esténcil de color.
-        FuenteImagen md = *f->mascara_dura;
-        md.mascara = 0;
-        e = reducir_fuente(&md, ancho, alto, NULL, propia, 1, NULL);
+        if (mw == ow && mh == oh) {
+            e = reducir_fuente(&md, ow, oh, NULL, propia, 1, NULL);
+        } else if (mw > 0 && mh > 0) {
+            uint8_t *tmp = a_malloc((size_t)mw * (size_t)mh);
+            if (!tmp) {
+                free(propia);
+                e = A_ERR_MEMORIA;
+                goto fin;
+            }
+            memset(tmp, 255, (size_t)mw * (size_t)mh);
+            e = reducir_fuente(&md, mw, mh, NULL, tmp, 1, NULL);
+            if (e == A_OK) remuestrear_plano(tmp, mw, mh, propia, ow, oh, 1, 0);
+            free(tmp);
+        } else {
+            e = reducir_fuente(&md, ow, oh, NULL, propia, 1, NULL);
+        }
         if (e == A_OK) multiplicar_alfa(alfa, propia, npix);
         free(propia);
         if (e != A_OK) goto fin;
     }
 
-    salida->ancho = ancho;
-    salida->alto = alto;
+    salida->ancho = ow;
+    salida->alto = oh;
     salida->rgb = rgb;
     salida->alfa = alfa;
     rgb = NULL;

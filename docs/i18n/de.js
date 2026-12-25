@@ -693,6 +693,7 @@
     },
 
     motivos: {
+      "Página a medias: el lector avisa de que se le acabó el tiempo": "Halbe Seite: Der Reader sagt selbst, dass ihm die Zeit ausgegangen ist",
       "Solo dibuja una franja de las mallas, abajo: el resto de la página sale en blanco": "Zeichnet nur einen Streifen der Gitter, ganz unten: Der Rest der Seite bleibt weiß",
       "No sale el fractal: solo están la hoja grande de muestra y las figuras sueltas": "Das Fraktal fehlt: Zu sehen sind nur das große Musterblatt und die verstreuten Figuren",
       "se tarda demasiado": "dauert zu lange",

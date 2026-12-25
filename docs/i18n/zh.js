@@ -703,6 +703,7 @@
     },
 
     motivos: {
+      "Página a medias: el lector avisa de que se le acabó el tiempo": "页面只画了一半：阅读器自己承认时间用完了",
       "Solo dibuja una franja de las mallas, abajo: el resto de la página sale en blanco": "只画出了网格最下面的一条，页面其余部分是空白",
       "No sale el fractal: solo están la hoja grande de muestra y las figuras sueltas": "分形没有画出来：只有那片放大的样本叶子和零散图形",
       'se tarda demasiado': '太慢了，等不起',

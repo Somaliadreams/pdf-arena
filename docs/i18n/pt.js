@@ -693,6 +693,7 @@
     },
 
     motivos: {
+      "Página a medias: el lector avisa de que se le acabó el tiempo": "Página a meio: o próprio leitor avisa que se lhe acabou o tempo",
       "Solo dibuja una franja de las mallas, abajo: el resto de la página sale en blanco": "Só desenha uma faixa das malhas, em baixo: o resto da página sai em branco",
       "No sale el fractal: solo están la hoja grande de muestra y las figuras sueltas": "O fractal não sai: só aparecem a folha grande de amostra e as figuras soltas",
       "se tarda demasiado": "demora demasiado",

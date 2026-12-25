@@ -693,6 +693,7 @@
     },
 
     motivos: {
+      "Página a medias: el lector avisa de que se le acabó el tiempo": "Half a page: the reader itself says it ran out of time",
       "Solo dibuja una franja de las mallas, abajo: el resto de la página sale en blanco": "It only draws a strip of the meshes, at the bottom: the rest of the page is blank",
       "No sale el fractal: solo están la hoja grande de muestra y las figuras sueltas": "The fractal doesn't show up: only the large sample leaf and the scattered shapes do",
       "se tarda demasiado": "takes way too long",

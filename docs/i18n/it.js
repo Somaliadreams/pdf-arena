@@ -694,6 +694,7 @@
     },
 
     motivos: {
+      "Página a medias: el lector avisa de que se le acabó el tiempo": "Pagina a metà: è il lettore stesso ad avvisare che gli è finito il tempo",
       "Solo dibuja una franja de las mallas, abajo: el resto de la página sale en blanco": "Disegna solo una striscia delle mesh, in basso: il resto della pagina esce bianco",
       "No sale el fractal: solo están la hoja grande de muestra y las figuras sueltas": "Il frattale non esce: ci sono solo la foglia grande di campione e le figure sparse",
       "Falta el rótulo de la página («Pagina k de 1000000») y las rosetas salen borrosas": "Manca l'etichetta della pagina («Pagina k de 1000000») e le rosette escono sfocate",

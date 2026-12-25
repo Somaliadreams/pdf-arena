@@ -695,6 +695,7 @@
     },
 
     motivos: {
+      "Página a medias: el lector avisa de que se le acabó el tiempo": "Полстраницы: читалка сама признаётся, что у неё кончилось время",
       "Solo dibuja una franja de las mallas, abajo: el resto de la página sale en blanco": "Рисует только полосу сеток внизу: остальная страница пустая",
       "No sale el fractal: solo están la hoja grande de muestra y las figuras sueltas": "Фрактала нет: видны только большой образец листа и отдельные фигуры",
       "se tarda demasiado": "слишком долго",

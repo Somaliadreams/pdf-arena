@@ -304,27 +304,42 @@ def tabla(_args):
 
 
 def web(_args):
-    datos = cargar()
+    """Vuelca docs/reales.js. El eje suma las páginas de pdf.js y las de los PDFs de internet (internet.py): `cuenta` y
+    `juzgadas` son las dos juntas, e `internet` y `pdfjs`, cada una por su lado."""
+    import internet
+    datos, ajenos = cargar(), internet.ultimos()
     if not datos:
         raise SystemExit("no hay resultados: python3 medir/reales.py medir")
     with open(JUZGADAS) as f:
         corpus = json.load(f)
     reg = arena.ultimos()
     ids = [l for l in arena.LECTORES if l in datos]
-    salida = {"generado": max(r["fecha"] for r in datos.values())[:10], "maquina": arena.maquina(),
+    if faltan := [l for l in ids if l not in ajenos]:
+        raise SystemExit("faltan los PDFs de internet: python3 medir/internet.py medir --lectores " + " ".join(faltan))
+    lista = internet.corpus()
+    n_internet = sum(map(len, lista["juzgadas"].values()))
+
+    def suma(l):
+        a, b = datos[l], ajenos[l]
+        return {"juzgadas": a["juzgadas"] + b["juzgadas"],
+                "cuenta": dict(collections.Counter(a["cuenta"]) + collections.Counter(b["cuenta"])),
+                "pdfjs": [a["cuenta"].get("bien", 0), a["juzgadas"]], "internet": [b["cuenta"].get("bien", 0), b["juzgadas"]],
+                "mediana_s": a["mediana_s"], "fallos": {n: f[0] for n, f in a["fallos"].items()}, "fallos_internet": b["fallos"]}
+
+    salida = {"generado": max(r["fecha"] for d in (datos, ajenos) for r in d.values())[:10], "maquina": arena.maquina(),
               "corpus": "https://github.com/mozilla/pdf.js/tree/%s/test/pdfs" % PDFJS_COMMIT,
               "fichero": "https://github.com/mozilla/pdf.js/blob/%s/test/pdfs/" % PDFJS_COMMIT,
-              "limite": LIMITE, "total": corpus["total"], "juzgadas": len(corpus["paginas"]), "jueces": list(JUECES),
+              "limite": LIMITE, "total": corpus["total"] + lista["total"], "juzgadas": len(corpus["paginas"]) + n_internet,
+              "pdfjs": len(corpus["paginas"]), "internet": n_internet, "documentos": len(lista["juzgadas"]),
+              "lista": internet.URL_LISTA, "jueces": list(JUECES),
               "lectores": [{"id": l, "nombre": arena.nombre_motor(reg, l) or l, "nota": arena.LECTORES.get(l),
                             "autor": arena.AUTORES.get(l), "emoji": arena.EMOJI.get(l)} for l in ids],
-              "resultados": {l: {"juzgadas": datos[l]["juzgadas"], "cuenta": datos[l]["cuenta"],
-                                 "mediana_s": datos[l]["mediana_s"],
-                                 "fallos": {n: f[0] for n, f in datos[l]["fallos"].items()}} for l in ids}}
+              "resultados": {l: suma(l) for l in ids}}
     with open(os.path.join(DOCS, "reales.js"), "w") as f:
         f.write("// Generado por medir/reales.py web: no editar a mano.\nwindow.ARENA_REALES = ")
         json.dump(salida, f, ensure_ascii=False, separators=(",", ":"))
         f.write(";\n")
-    print("docs/reales.js: %d lectores, %d páginas juzgadas" % (len(ids), len(corpus["paginas"])))
+    print("docs/reales.js: %d lectores, %d páginas de pdf.js y %d de internet" % (len(ids), len(corpus["paginas"]), n_internet))
 
 
 def main():

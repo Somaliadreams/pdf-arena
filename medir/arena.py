@@ -2302,10 +2302,11 @@ def limpiar_medidas(args):
     """Las carpetas de MEDICIONES que no usa ningún resultado de los que se publican. Solo las lista, si no se pide
     --borrar: pueden ser de un PR que se está midiendo en su rama."""
     usadas = {(r['lector'], r.get('carpeta')) for r in ultimos().values()}
-    ruta = os.path.join(MEDIR, 'paginas_corrientes.jsonl')
-    if os.path.exists(ruta):
-        with open(ruta) as f:
-            usadas |= {(r['lector'], r.get('carpeta')) for r in map(json.loads, f)}
+    for nombre in ('paginas_corrientes.jsonl', 'internet.jsonl'):
+        ruta = os.path.join(MEDIR, nombre)
+        if os.path.exists(ruta):
+            with open(ruta) as f:
+                usadas |= {(r['lector'], r.get('carpeta')) for r in map(json.loads, f)}
     sobran = [d for d in sorted(glob.glob(os.path.join(MEDICIONES, '*', '*')))
               if tuple(d.split(os.sep)[-2:]) not in usadas]
     for d in sobran:
@@ -2329,6 +2330,8 @@ def ronda(args):
         subprocess.run([sys.executable, os.path.join(RAIZ, gen), 'todos', '--semilla', str(semilla)], check=True)
         subprocess.run([sys.executable, os.path.join(MEDIR, arnes), 'medir', '--lectores', *lectores], check=True)
         subprocess.run([sys.executable, os.path.join(MEDIR, arnes), 'web'], check=True)
+    # los PDFs de internet, de los que salen parte de la interactividad y de los PDFs reales
+    subprocess.run([sys.executable, os.path.join(MEDIR, 'internet.py'), 'medir', '--lectores', *lectores], check=True)
     subprocess.run([sys.executable, os.path.join(MEDIR, 'interactividad.py'), 'medir', '--lectores', *lectores],
                    check=True)
     subprocess.run([sys.executable, os.path.join(MEDIR, 'interactividad.py'), 'web'], check=True)

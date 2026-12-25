@@ -199,9 +199,12 @@ Los resultados se publican en [la web de la arena](https://pdf-arena.com/).
 
 ## Interactividad
 
-Abrir rápido una vez no basta: lo que se nota es lo que tarda el lector en responder cuando te mueves por el documento. Se mide la latencia de cuatro cosas: pasar páginas seguidas, saltar a una zona nueva y ampliar a 4 veces el tamaño (las tres con `pergamino`), y dibujar un plano gigante (`abismo`). Cada latencia se convierte en una nota de 0 a 1 y la Interactividad es la media de las cuatro. Solo cuenta si el dibujo está bien: responder al momento con otra cosa vale cero.
+Abrir rápido una vez no basta: lo que se nota es lo que tarda el lector en responder cuando te mueves por el documento. Tres cuartas partes de la nota salen de documentos normales, los [PDFs de internet](#pdfs-de-internet): pasar 24 páginas seguidas, abrir un documento por una página cualquiera y ampliar a 4000 px. Cada página se compara con el lector maduro más rápido en ella: un 1 es tardar la mitad que él, o menos de 8 ms, que ya no se nota; un 0, veinte veces más que eso. De cada prueba cuentan a partes iguales la media de todas las páginas y la del 10 % más lento, porque un tirón se nota más que la media.
+
+El otro cuarto son los gigantes: pasar páginas seguidas, saltar a una zona nueva y ampliar a 4 veces el tamaño en `pergamino`, y dibujar un plano enorme (`abismo`). Solo cuenta lo que se dibuja bien: responder al momento con otra cosa vale cero.
 
 ```sh
+python3 medir/internet.py medir               # los documentos de internet
 python3 medir/interactividad.py medir         # con pergamino y abismo ya generados en ./out
 python3 medir/interactividad.py tabla         # resumen en texto
 ```
@@ -229,6 +232,19 @@ python3 medir/reales.py consenso              # baja el corpus y lo dibuja con l
 python3 medir/reales.py medir                 # se lo pasa a todos los lectores
 python3 medir/reales.py tabla                 # resumen en texto
 python3 medir/reales.py sospechas             # páginas en las que quizá se equivocan los jueces
+```
+
+### PDFs de internet
+
+El corpus de pdf.js son casos raros. Para saber cómo le va a un lector con lo que hay ahí fuera, a esas páginas se suman las de mil PDFs de internet elegidos por sorteo entre los ocho millones de [CC-MAIN-2021-31-PDF-UNTRUNCATED](https://digitalcorpora.org/corpora/file-corpora/cc-main-2021-31-pdf-untruncated/), que Common Crawl encontró por la web. La lista es pública y la misma para todos ([medir/internet_lista.json](medir/internet_lista.json), con el sitio y la huella de cada uno), y la sortea `medir/internet.py elegir` con una semilla fija: cualquiera puede repetir el sorteo y la medición. Los PDFs son de sus autores, así que no van en este repositorio.
+
+De cada uno se dibujan la primera página, la segunda, la del medio y la última, y las juzgan los mismos cuatro jueces. Con una parte de ellos se mide también la [Interactividad](#interactividad). Como son de cualquiera, los lectores los abren sin red y sin poder escribir fuera de las carpetas temporales.
+
+```sh
+python3 medir/internet.py bajar               # los descarga a ./out/internet (1 GB)
+python3 medir/internet.py consenso            # los dibuja con los cuatro jueces y cronometra al más rápido
+python3 medir/internet.py medir --lectores X  # se lo pasa a un lector
+python3 medir/internet.py tabla               # resumen en texto
 ```
 
 ¿Crees que en alguno tu lector acierta y los jueces no? Abre una incidencia.

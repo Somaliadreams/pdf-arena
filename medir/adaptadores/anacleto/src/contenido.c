@@ -2601,13 +2601,18 @@ static int ocmd_politica_oculto(const char *p, int n_on, int n_off) {
 
 // Evalúa una expresión /VE (ISO 32000-1 §8.11.2.2). Devuelve 1 visible,
 // 0 oculto o -1 si la entrada es desconocida y debe ignorarse.
-static int ve_visible(Interprete *it, const PdfObj *o, int prof) {
-    if (!o || prof > 32) return -1;
+static int ve_visible(Interprete *it, const PdfObj *o, int prof, int *visitas,
+                      const PdfObj **en_curso) {
+    if (!o || prof > 32 || *visitas >= 4096) return -1;
     o = resuelve(it, o);
     if (!o) return -1;
+    (*visitas)++;
     PdfTipo t = pdf_tipo(o);
     if (t == PDF_DICT) return !ocg_oculto(it, o);
     if (t != PDF_ARRAY) return -1;
+    for (int j = 0; j < prof; j++)
+        if (en_curso[j] == o) return -1;
+    en_curso[prof] = o;
     int n = pdf_array_len(o);
     if (n < 1) return -1;
     const char *op = nombre_de(resuelve(it, pdf_array_get(o, 0)));
@@ -2615,26 +2620,26 @@ static int ve_visible(Interprete *it, const PdfObj *o, int prof) {
     if (strcmp(op, "And") == 0) {
         int visto = 0, res = 1;
         for (int i = 1; i < n; i++) {
-            int v = ve_visible(it, pdf_array_get(o, i), prof + 1);
+            int v = ve_visible(it, pdf_array_get(o, i), prof + 1, visitas, en_curso);
             if (v < 0) continue;
             visto = 1;
-            if (!v) res = 0;
+            if (!v) { res = 0; break; }
         }
         return visto ? res : -1;
     }
     if (strcmp(op, "Or") == 0) {
         int visto = 0, res = 0;
         for (int i = 1; i < n; i++) {
-            int v = ve_visible(it, pdf_array_get(o, i), prof + 1);
+            int v = ve_visible(it, pdf_array_get(o, i), prof + 1, visitas, en_curso);
             if (v < 0) continue;
             visto = 1;
-            if (v) res = 1;
+            if (v) { res = 1; break; }
         }
         return visto ? res : -1;
     }
     if (strcmp(op, "Not") == 0) {
         if (n < 2) return -1;
-        int v = ve_visible(it, pdf_array_get(o, 1), prof + 1);
+        int v = ve_visible(it, pdf_array_get(o, 1), prof + 1, visitas, en_curso);
         return v < 0 ? -1 : !v;
     }
     return -1;
@@ -2644,7 +2649,11 @@ static int ve_visible(Interprete *it, const PdfObj *o, int prof) {
 static int props_oculto(Interprete *it, const PdfObj *o) {
     if (!o) return 0;
     const PdfObj *ve = dget(it, o, "VE");
-    if (ve && pdf_tipo(ve) == PDF_ARRAY) return ve_visible(it, ve, 0) == 0;
+    if (ve && pdf_tipo(ve) == PDF_ARRAY) {
+        int visitas = 0;
+        const PdfObj *en_curso[33];
+        return ve_visible(it, ve, 0, &visitas, en_curso) == 0;
+    }
     const PdfObj *ocgs = dget(it, o, "OCGs");
     if (ocgs) {
         const char *pol = nombre_de(dget(it, o, "P"));

@@ -74,14 +74,14 @@
       <p>The arena measures <strong>seven different things</strong> about every PDF reader, and they are not the same thing at all: an engine can shine in one and faceplant in another.</p>
     </div><details class="explica"><summary>How it's measured</summary><p><strong>Not everything counts the same.</strong> We're after speed, endurance and precision, but in real readers: programs that open whatever PDF you throw at them and draw it. Code that only knows how to polish off our monsters is not a reader, however fast it runs. That's why the basics don't add, they multiply: draw ordinary pages and real PDFs well and you keep your whole score, draw half of them well and you keep half, draw none and you get a zero, even if you ace the monsters.</p><p class="formula">Score = average of Performance, Interactivity, Fidelity, Stability and Conformance × average of Everyday and Real</p><p><strong>First, the basics: is this a PDF reader at all?</strong> These two tests weigh the most, because they multiply all the others.</p><ul>
         <li><a href="#corrientes"><strong>Everyday</strong></a>: perfectly <em>ordinary</em> pages, with what any document carries (shapes, text, gradients, images, transparency), placed at random. Counts how many of 320 come out right, whole. None of it is hard: you just have to know how to draw.</li>
-        <li><a href="#reales"><strong>Real</strong></a>: what it does with PDFs <em>we didn't write</em>. Counts how many of 813 pages from the pdf.js corpus it draws the way the mature readers do. This is where you see who can open PDFs and who can only open ours.</li>
+        <li><a href="#reales"><strong>Real</strong></a>: what it does with PDFs <em>we didn't write</em>. Counts how many of 3245 pages, from the pdf.js corpus and from a thousand internet PDFs, it draws the way the mature readers do. This is where you see who can open PDFs and who can only open ours.</li>
       </ul><p><strong>Then, everything else: how good is it?</strong> Speed, endurance and precision, where the good ones pull away from the rest.</p><ul>
         <li><a href="#rendimiento"><strong>Performance</strong></a>: speed and stamina against the <em>monsters</em>, gigantic valid PDFs designed to torture the viewer. Counts how many pages it draws right and on time (out of 16).</li>
-        <li><a href="#interactividad"><strong>Interactivity</strong></a>: the whole reason this project exists, <em>smooth scrolling and zooming in huge PDFs</em>. Measures the latency of flipping pages, jumping somewhere else, zooming in and opening a giant document; the 20-year-old engines don't exactly shine here.</li>
+        <li><a href="#interactividad"><strong>Interactivity</strong></a>: the whole reason this project exists, <em>moving smoothly through a PDF</em>. Measures how long it takes to flip pages, open and zoom ordinary documents found on the internet, against the fastest mature reader on each page; and, with less weight, scrolling and zooming in our own giant PDFs.</li>
         <li><strong>Fidelity</strong>: on the pages with a computable answer, how close the drawing gets. Whatever it fails to draw (error, crash, out of time) or draws wrong is worth zero. It rewards whoever <em>gets the picture right</em>, not whoever sprints; plenty of mature engines approximate these monsters and score low.</li>
         <li><a href="#estabilidad"><strong>Stability</strong></a>: what happens with <em>hostile</em> PDFs, broken on purpose. Counts how many of 127 it survives without crashing, hanging or gobbling up all the memory.</li>
         <li><a href="#conformidad"><strong>Conformance</strong></a>: how many ISO 32000 features it really draws, using tiny valid PDFs (out of 99). This is <em>breadth</em>, what separates a 20-year-old engine from one written over a weekend.</li>
-      </ul><p class="meta">By the numbers: the champion draws <strong>16</strong> of 16 tests right; the most faithful scores <strong>99%</strong>; the smoothest gets <strong>100%</strong> on interactivity; <strong>3</strong> readers draw all 99 features; <strong>5</strong> survive all 127 hostile cases. Sorted by <strong>Score</strong>, the average of the other five axes multiplied by the basics (Everyday and Real); click a column name to sort by it, or a number to jump to its full table.</p></details>
+      </ul><p class="meta">By the numbers: the champion draws <strong>16</strong> of 16 tests right; the most faithful scores <strong>99%</strong>; the smoothest gets <strong>87%</strong> on interactivity; <strong>3</strong> readers draw all 99 features; <strong>5</strong> survive all 127 hostile cases. Sorted by <strong>Score</strong>, the average of the other five axes multiplied by the basics (Everyday and Real); click a column name to sort by it, or a number to jump to its full table.</p></details>
     <div class="desliza"><table class="resumen panorama">
       <thead>
         <tr>
@@ -97,125 +97,125 @@
         </tr>
       </thead>
       <tbody><tr>
-      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/Kripta-Studios/KriptaPDF" target="_blank" rel="noopener" title="Engine's repository">KriptaPDF The Two Towers 53b5cea</a> <a class="autor" href="https://github.com/Kripta-Studios" target="_blank" rel="noopener">(Kripta-Studios)</a></th>
-      <td class="centro media" title="99.5% on average across the other five axes × 100.0% on the basics (Everyday and Real)">99.5%</td>
+      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/felipe9962/h1st0ry-pdf" target="_blank" rel="noopener" title="Engine's repository">H1st0ry 0.1.5</a> <a class="autor" href="https://github.com/felipe9962" target="_blank" rel="noopener">(felipe9962)</a></th>
+      <td class="centro media" title="96.1% on average across the other five axes × 100.0% on the basics (Everyday and Real)">96.1%</td>
       <td class="centro bien"><a href="#corrientes">320/320</a></td>
-      <td class="centro media"><a href="#reales" title="813 of 813 pages from real PDFs, drawn the way the mature readers do">100%</a></td>
+      <td class="centro media"><a href="#reales" title="3245 of 3245 pages from real PDFs, drawn the way the mature readers do">100%</a></td>
       <td class="centro bien"><a href="#rendimiento">16/16</a></td>
-      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, jumping, zooming and opening a giant document">100%</a></td>
+      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, opening and zooming ordinary and giant documents">84%</a></td>
+      <td class="centro media" title="Average closeness to the correct answer: draws 14 of the 14 pages that have one correctly; the rest are worth zero">98%</td>
+      <td class="centro bien"><a href="#estabilidad">126/127</a></td>
+      <td class="centro bien"><a href="#conformidad">98/99</a></td>
+    </tr><tr>
+      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/Nsttt/sangria" target="_blank" rel="noopener" title="Engine's repository">Sangría 0.1.1</a> <a class="autor" href="https://github.com/Nsttt" target="_blank" rel="noopener">(Nsttt)</a></th>
+      <td class="centro media" title="95.2% on average across the other five axes × 99.1% on the basics (Everyday and Real)">94.3%</td>
+      <td class="centro bien"><a href="#corrientes">314/320</a></td>
+      <td class="centro media"><a href="#reales" title="3245 of 3245 pages from real PDFs, drawn the way the mature readers do">100%</a></td>
+      <td class="centro bien"><a href="#rendimiento">16/16</a></td>
+      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, opening and zooming ordinary and giant documents">78%</a></td>
+      <td class="centro media" title="Average closeness to the correct answer: draws 14 of the 14 pages that have one correctly; the rest are worth zero">99%</td>
+      <td class="centro bien"><a href="#estabilidad">127/127</a></td>
+      <td class="centro bien"><a href="#conformidad">98/99</a></td>
+    </tr><tr>
+      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/Kripta-Studios/KriptaPDF" target="_blank" rel="noopener" title="Engine's repository">KriptaPDF The Two Towers 53b5cea</a> <a class="autor" href="https://github.com/Kripta-Studios" target="_blank" rel="noopener">(Kripta-Studios)</a></th>
+      <td class="centro media" title="93.7% on average across the other five axes × 99.8% on the basics (Everyday and Real)">93.6%</td>
+      <td class="centro bien"><a href="#corrientes">320/320</a></td>
+      <td class="centro media"><a href="#reales" title="3235 of 3245 pages from real PDFs, drawn the way the mature readers do">99.7%</a></td>
+      <td class="centro bien"><a href="#rendimiento">16/16</a></td>
+      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, opening and zooming ordinary and giant documents">71%</a></td>
       <td class="centro media" title="Average closeness to the correct answer: draws 14 of the 14 pages that have one correctly; the rest are worth zero">99%</td>
       <td class="centro bien"><a href="#estabilidad">125/127</a></td>
       <td class="centro bien"><a href="#conformidad">99/99</a></td>
     </tr><tr>
-      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/felipe9962/h1st0ry-pdf" target="_blank" rel="noopener" title="Engine's repository">H1st0ry 0.1.5</a> <a class="autor" href="https://github.com/felipe9962" target="_blank" rel="noopener">(felipe9962)</a></th>
-      <td class="centro media" title="99.3% on average across the other five axes × 100.0% on the basics (Everyday and Real)">99.3%</td>
-      <td class="centro bien"><a href="#corrientes">320/320</a></td>
-      <td class="centro media"><a href="#reales" title="813 of 813 pages from real PDFs, drawn the way the mature readers do">100%</a></td>
-      <td class="centro bien"><a href="#rendimiento">16/16</a></td>
-      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, jumping, zooming and opening a giant document">100%</a></td>
-      <td class="centro media" title="Average closeness to the correct answer: draws 14 of the 14 pages that have one correctly; the rest are worth zero">98%</td>
-      <td class="centro bien"><a href="#estabilidad">126/127</a></td>
-      <td class="centro bien"><a href="#conformidad">98/99</a></td>
-    </tr><tr>
-      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/cavearr/solstice-pdf" target="_blank" rel="noopener" title="Engine's repository">Solstice 0.2.6</a> <a class="autor" href="https://github.com/cavearr" target="_blank" rel="noopener">(cavearr)</a></th>
-      <td class="centro media" title="98.8% on average across the other five axes × 99.9% on the basics (Everyday and Real)">98.8%</td>
-      <td class="centro bien"><a href="#corrientes">320/320</a></td>
-      <td class="centro media"><a href="#reales" title="812 of 813 pages from real PDFs, drawn the way the mature readers do">99.9%</a></td>
-      <td class="centro bien"><a href="#rendimiento">16/16</a></td>
-      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, jumping, zooming and opening a giant document">98%</a></td>
-      <td class="centro media" title="Average closeness to the correct answer: draws 14 of the 14 pages that have one correctly; the rest are worth zero">98%</td>
-      <td class="centro bien"><a href="#estabilidad">126/127</a></td>
-      <td class="centro bien"><a href="#conformidad">98/99</a></td>
-    </tr><tr>
       <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/caviri/reader-core" target="_blank" rel="noopener" title="Engine's repository">reader-core 0.5.1</a> <a class="autor" href="https://github.com/caviri" target="_blank" rel="noopener">(caviri)</a></th>
-      <td class="centro media" title="97.4% on average across the other five axes × 99.9% on the basics (Everyday and Real)">97.4%</td>
+      <td class="centro media" title="92.8% on average across the other five axes × 99.9% on the basics (Everyday and Real)">92.8%</td>
       <td class="centro bien"><a href="#corrientes">320/320</a></td>
-      <td class="centro media"><a href="#reales" title="812 of 813 pages from real PDFs, drawn the way the mature readers do">99.9%</a></td>
+      <td class="centro media"><a href="#reales" title="3241 of 3245 pages from real PDFs, drawn the way the mature readers do">99.9%</a></td>
       <td class="centro bien"><a href="#rendimiento">16/16</a></td>
-      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, jumping, zooming and opening a giant document">95%</a></td>
+      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, opening and zooming ordinary and giant documents">72%</a></td>
       <td class="centro media" title="Average closeness to the correct answer: draws 14 of the 14 pages that have one correctly; the rest are worth zero">95%</td>
       <td class="centro bien"><a href="#estabilidad">123/127</a></td>
       <td class="centro bien"><a href="#conformidad">99/99</a></td>
     </tr><tr>
       <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/antooro/goPDF" target="_blank" rel="noopener" title="Engine's repository">goPDF 0.1.5</a> <a class="autor" href="https://github.com/antooro" target="_blank" rel="noopener">(antooro)</a></th>
-      <td class="centro media" title="96.1% on average across the other five axes × 99.9% on the basics (Everyday and Real)">96.0%</td>
+      <td class="centro media" title="91.3% on average across the other five axes × 99.8% on the basics (Everyday and Real)">91.1%</td>
       <td class="centro bien"><a href="#corrientes">320/320</a></td>
-      <td class="centro media"><a href="#reales" title="812 of 813 pages from real PDFs, drawn the way the mature readers do">99.9%</a></td>
+      <td class="centro media"><a href="#reales" title="3231 of 3245 pages from real PDFs, drawn the way the mature readers do">99.6%</a></td>
       <td class="centro bien"><a href="#rendimiento">16/16</a></td>
-      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, jumping, zooming and opening a giant document">86%</a></td>
+      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, opening and zooming ordinary and giant documents">62%</a></td>
       <td class="centro media" title="Average closeness to the correct answer: draws 14 of the 14 pages that have one correctly; the rest are worth zero">97%</td>
       <td class="centro bien"><a href="#estabilidad">125/127</a></td>
       <td class="centro bien"><a href="#conformidad">98/99</a></td>
     </tr><tr>
-      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/ddmr2811/cobol-pdf" target="_blank" rel="noopener" title="Engine's repository">COBOL PDF 0.6.2</a> <a class="autor" href="https://github.com/ddmr2811" target="_blank" rel="noopener">(ddmr2811)</a></th>
-      <td class="centro media" title="95.5% on average across the other five axes × 99.9% on the basics (Everyday and Real)">95.5%</td>
+      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/aintoniodev/teseo" target="_blank" rel="noopener" title="Engine's repository">Teseo 0.1.0</a> <a class="autor" href="https://github.com/aintoniodev" target="_blank" rel="noopener">(aintoniodev)</a></th>
+      <td class="centro media" title="89.6% on average across the other five axes × 99.8% on the basics (Everyday and Real)">89.4%</td>
       <td class="centro bien"><a href="#corrientes">320/320</a></td>
-      <td class="centro media"><a href="#reales" title="812 of 813 pages from real PDFs, drawn the way the mature readers do">99.9%</a></td>
-      <td class="centro bien"><a href="#rendimiento">16/16</a></td>
-      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, jumping, zooming and opening a giant document">84%</a></td>
-      <td class="centro media" title="Average closeness to the correct answer: draws 14 of the 14 pages that have one correctly; the rest are worth zero">93%</td>
-      <td class="centro bien"><a href="#estabilidad">127/127</a></td>
-      <td class="centro bien"><a href="#conformidad">99/99</a></td>
+      <td class="centro media"><a href="#reales" title="3229 of 3245 pages from real PDFs, drawn the way the mature readers do">99.5%</a></td>
+      <td class="centro bien"><a href="#rendimiento">15/16</a></td>
+      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, opening and zooming ordinary and giant documents">68%</a></td>
+      <td class="centro media" title="Average closeness to the correct answer: draws 13 of the 14 pages that have one correctly; the rest are worth zero">88%</td>
+      <td class="centro bien"><a href="#estabilidad">126/127</a></td>
+      <td class="centro bien"><a href="#conformidad">98/99</a></td>
     </tr><tr>
-      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/devruso-php-caca/pdf-arena/tree/main/medir/adaptadores/churro" target="_blank" rel="noopener" title="Engine's repository">Churro (con chocolate) 2.1 (PHP 8.6.0)</a> <a class="autor" href="https://github.com/williamgds" target="_blank" rel="noopener">(williamgds)</a></th>
-      <td class="centro media" title="96.3% on average across the other five axes × 98.8% on the basics (Everyday and Real)">95.2%</td>
-      <td class="centro bien"><a href="#corrientes">315/320</a></td>
-      <td class="centro media"><a href="#reales" title="807 of 813 pages from real PDFs, drawn the way the mature readers do">99%</a></td>
+      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/cavearr/solstice-pdf" target="_blank" rel="noopener" title="Engine's repository">Solstice 0.2.6</a> <a class="autor" href="https://github.com/cavearr" target="_blank" rel="noopener">(cavearr)</a></th>
+      <td class="centro media" title="89.5% on average across the other five axes × 99.5% on the basics (Everyday and Real)">89.1%</td>
+      <td class="centro bien"><a href="#corrientes">320/320</a></td>
+      <td class="centro media"><a href="#reales" title="3211 of 3245 pages from real PDFs, drawn the way the mature readers do">99%</a></td>
       <td class="centro bien"><a href="#rendimiento">16/16</a></td>
-      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, jumping, zooming and opening a giant document">91%</a></td>
-      <td class="centro media" title="Average closeness to the correct answer: draws 14 of the 14 pages that have one correctly; the rest are worth zero">96%</td>
-      <td class="centro bien"><a href="#estabilidad">123/127</a></td>
-      <td class="centro bien"><a href="#conformidad">97/99</a></td>
+      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, opening and zooming ordinary and giant documents">52%</a></td>
+      <td class="centro media" title="Average closeness to the correct answer: draws 14 of the 14 pages that have one correctly; the rest are worth zero">98%</td>
+      <td class="centro bien"><a href="#estabilidad">126/127</a></td>
+      <td class="centro bien"><a href="#conformidad">98/99</a></td>
     </tr><tr>
-      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/Nsttt/sangria" target="_blank" rel="noopener" title="Engine's repository">Sangría 0.1.1</a> <a class="autor" href="https://github.com/Nsttt" target="_blank" rel="noopener">(Nsttt)</a></th>
-      <td class="centro media" title="94.5% on average across the other five axes × 99.1% on the basics (Everyday and Real)">93.7%</td>
-      <td class="centro bien"><a href="#corrientes">314/320</a></td>
-      <td class="centro media"><a href="#reales" title="813 of 813 pages from real PDFs, drawn the way the mature readers do">100%</a></td>
+      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/albumon/colibri-pdf" target="_blank" rel="noopener" title="Engine's repository">Colibrí 1.2.2</a> <a class="autor" href="https://github.com/albumon" target="_blank" rel="noopener">(albumon)</a></th>
+      <td class="centro media" title="91.4% on average across the other five axes × 97.5% on the basics (Everyday and Real)">89.0%</td>
+      <td class="centro bien"><a href="#corrientes">306/320</a></td>
+      <td class="centro media"><a href="#reales" title="3222 of 3245 pages from real PDFs, drawn the way the mature readers do">99%</a></td>
       <td class="centro bien"><a href="#rendimiento">16/16</a></td>
-      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, jumping, zooming and opening a giant document">75%</a></td>
-      <td class="centro media" title="Average closeness to the correct answer: draws 14 of the 14 pages that have one correctly; the rest are worth zero">99%</td>
+      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, opening and zooming ordinary and giant documents">80%</a></td>
+      <td class="centro media" title="Average closeness to the correct answer: draws 14 of the 14 pages that have one correctly; the rest are worth zero">77%</td>
       <td class="centro bien"><a href="#estabilidad">127/127</a></td>
       <td class="centro bien"><a href="#conformidad">98/99</a></td>
     </tr><tr>
-      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/jesus-seijas-sp/parrocha" target="_blank" rel="noopener" title="Engine's repository">parrocha 0.1.13</a> <a class="autor" href="https://github.com/jesus-seijas-sp" target="_blank" rel="noopener">(jesus-seijas-sp)</a></th>
-      <td class="centro media" title="96.0% on average across the other five axes × 96.7% on the basics (Everyday and Real)">92.9%</td>
-      <td class="centro bien"><a href="#corrientes">299/320</a></td>
-      <td class="centro media"><a href="#reales" title="813 of 813 pages from real PDFs, drawn the way the mature readers do">100%</a></td>
-      <td class="centro bien"><a href="#rendimiento">16/16</a></td>
-      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, jumping, zooming and opening a giant document">94%</a></td>
-      <td class="centro media" title="Average closeness to the correct answer: draws 14 of the 14 pages that have one correctly; the rest are worth zero">96%</td>
-      <td class="centro bien"><a href="#estabilidad">119/127</a></td>
-      <td class="centro bien"><a href="#conformidad">96/99</a></td>
+      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/anomalyco/darkline" target="_blank" rel="noopener" title="Engine's repository">Darkline 073867b</a></th>
+      <td class="centro media" title="88.8% on average across the other five axes × 99.4% on the basics (Everyday and Real)">88.2%</td>
+      <td class="centro bien"><a href="#corrientes">316/320</a></td>
+      <td class="centro media"><a href="#reales" title="3245 of 3245 pages from real PDFs, drawn the way the mature readers do">100%</a></td>
+      <td class="centro bien"><a href="#rendimiento">14/16</a></td>
+      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, opening and zooming ordinary and giant documents">70%</a></td>
+      <td class="centro media" title="Average closeness to the correct answer: draws 13 of the 14 pages that have one correctly; the rest are worth zero">90%</td>
+      <td class="centro bien"><a href="#estabilidad">124/127</a></td>
+      <td class="centro bien"><a href="#conformidad">98/99</a></td>
     </tr><tr>
       <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/Somaliadreams/ZigZagPdf" target="_blank" rel="noopener" title="Engine's repository">ZigZagPdf 0.1.5</a> <a class="autor" href="https://github.com/Somaliadreams" target="_blank" rel="noopener">(Somaliadreams)</a></th>
-      <td class="centro media" title="93.8% on average across the other five axes × 98.8% on the basics (Everyday and Real)">92.6%</td>
+      <td class="centro media" title="88.8% on average across the other five axes × 98.4% on the basics (Everyday and Real)">87.4%</td>
       <td class="centro bien"><a href="#corrientes">312/320</a></td>
-      <td class="centro media"><a href="#reales" title="813 of 813 pages from real PDFs, drawn the way the mature readers do">100%</a></td>
+      <td class="centro media"><a href="#reales" title="3225 of 3245 pages from real PDFs, drawn the way the mature readers do">99%</a></td>
       <td class="centro bien"><a href="#rendimiento">15/16</a></td>
-      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, jumping, zooming and opening a giant document">93%</a></td>
+      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, opening and zooming ordinary and giant documents">68%</a></td>
       <td class="centro media" title="Average closeness to the correct answer: draws 13 of the 14 pages that have one correctly; the rest are worth zero">88%</td>
       <td class="centro bien"><a href="#estabilidad">124/127</a></td>
       <td class="centro bien"><a href="#conformidad">96/99</a></td>
     </tr><tr>
-      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/AlekJulM/BoquitaPDF" target="_blank" rel="noopener" title="Engine's repository">BoquitaPDF 3.2.1</a> <a class="autor" href="https://github.com/AlekJulM" target="_blank" rel="noopener">(AlekJulM)</a></th>
-      <td class="centro media" title="95.5% on average across the other five axes × 96.8% on the basics (Everyday and Real)">92.4%</td>
-      <td class="centro bien"><a href="#corrientes">300/320</a></td>
-      <td class="centro media"><a href="#reales" title="811 of 813 pages from real PDFs, drawn the way the mature readers do">99.8%</a></td>
-      <td class="centro bien"><a href="#rendimiento">16/16</a></td>
-      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, jumping, zooming and opening a giant document">91%</a></td>
-      <td class="centro media" title="Average closeness to the correct answer: draws 14 of the 14 pages that have one correctly; the rest are worth zero">97%</td>
-      <td class="centro bien"><a href="#estabilidad">118/127</a></td>
-      <td class="centro bien"><a href="#conformidad">96/99</a></td>
-    </tr><tr>
-      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/aintoniodev/teseo" target="_blank" rel="noopener" title="Engine's repository">Teseo 0.1.0</a> <a class="autor" href="https://github.com/aintoniodev" target="_blank" rel="noopener">(aintoniodev)</a></th>
-      <td class="centro media" title="91.1% on average across the other five axes × 99.5% on the basics (Everyday and Real)">90.6%</td>
+      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/ddmr2811/cobol-pdf" target="_blank" rel="noopener" title="Engine's repository">COBOL PDF 0.6.2</a> <a class="autor" href="https://github.com/ddmr2811" target="_blank" rel="noopener">(ddmr2811)</a></th>
+      <td class="centro media" title="87.3% on average across the other five axes × 99.8% on the basics (Everyday and Real)">87.1%</td>
       <td class="centro bien"><a href="#corrientes">320/320</a></td>
-      <td class="centro media"><a href="#reales" title="805 of 813 pages from real PDFs, drawn the way the mature readers do">99%</a></td>
-      <td class="centro bien"><a href="#rendimiento">15/16</a></td>
-      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, jumping, zooming and opening a giant document">75%</a></td>
-      <td class="centro media" title="Average closeness to the correct answer: draws 13 of the 14 pages that have one correctly; the rest are worth zero">88%</td>
-      <td class="centro bien"><a href="#estabilidad">126/127</a></td>
-      <td class="centro bien"><a href="#conformidad">98/99</a></td>
+      <td class="centro media"><a href="#reales" title="3233 of 3245 pages from real PDFs, drawn the way the mature readers do">99.6%</a></td>
+      <td class="centro bien"><a href="#rendimiento">16/16</a></td>
+      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, opening and zooming ordinary and giant documents">43%</a></td>
+      <td class="centro media" title="Average closeness to the correct answer: draws 14 of the 14 pages that have one correctly; the rest are worth zero">93%</td>
+      <td class="centro bien"><a href="#estabilidad">127/127</a></td>
+      <td class="centro bien"><a href="#conformidad">99/99</a></td>
+    </tr><tr>
+      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/javieratomic/fiuu-boom" target="_blank" rel="noopener" title="Engine's repository">Fiuu-Boom 0.2.0</a> <a class="autor" href="https://github.com/javieratomic" target="_blank" rel="noopener">(javieratomic)</a></th>
+      <td class="centro media" title="86.6% on average across the other five axes × 99.9% on the basics (Everyday and Real)">86.5%</td>
+      <td class="centro bien"><a href="#corrientes">320/320</a></td>
+      <td class="centro media"><a href="#reales" title="3240 of 3245 pages from real PDFs, drawn the way the mature readers do">99.8%</a></td>
+      <td class="centro bien"><a href="#rendimiento">13/16</a></td>
+      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, opening and zooming ordinary and giant documents">79%</a></td>
+      <td class="centro media" title="Average closeness to the correct answer: draws 11 of the 14 pages that have one correctly; the rest are worth zero">75%</td>
+      <td class="centro bien"><a href="#estabilidad">127/127</a></td>
+      <td class="centro bien"><a href="#conformidad">96/99</a></td>
     </tr></tbody>
     </table></div>
     <p class="meta">Each contender is a polygon with one axis per dimension (Everyday · Real · Performance · Interactivity · Fidelity · Stability · Conformance), each running from 0 at the center to 100 % of its total at the tip. The bigger the polygon, the better the engine; its shape gives away the weak spots. Click a name in the legend to hide it, or filter readers under “Readers”, at the top.</p>
@@ -226,11 +226,11 @@
         <button type="button" data-radar="todos" aria-pressed="false">Show all</button>
       </div>
     </div>
-    <div class="radar-uno-wrap"><div class="radar-uno"></div><ul class="radar-leg"><li class="radar-leg-it" data-radar-lector="kriptapdf" title="Click to show or hide on the chart"><button type="button" aria-pressed="true"><i></i>KriptaPDF The Two Towers 53b5cea <span>99.5%</span></button></li><li class="radar-leg-it" data-radar-lector="h1st0ry" title="Click to show or hide on the chart"><button type="button" aria-pressed="true"><i></i>H1st0ry 0.1.5 <span>99.3%</span></button></li><li class="radar-leg-it" data-radar-lector="solstice" title="Click to show or hide on the chart"><button type="button" aria-pressed="true"><i style="background:#c9a400"></i>Solstice 0.2.6 <span>98.8%</span></button></li><li class="radar-leg-it" data-radar-lector="reader-core" title="Click to show or hide on the chart"><button type="button" aria-pressed="true"><i></i>reader-core 0.5.1 <span>97.4%</span></button></li><li class="radar-leg-it" data-radar-lector="gopdf" title="Click to show or hide on the chart"><button type="button" aria-pressed="true"><i style="background:#8a8a8a"></i>goPDF 0.1.5 <span>96.0%</span></button></li></ul></div>
+    <div class="radar-uno-wrap"><div class="radar-uno"></div><ul class="radar-leg"><li class="radar-leg-it" data-radar-lector="h1st0ry" title="Click to show or hide on the chart"><button type="button" aria-pressed="true"><i></i>H1st0ry 0.1.5 <span>96.1%</span></button></li><li class="radar-leg-it" data-radar-lector="sangria" title="Click to show or hide on the chart"><button type="button" aria-pressed="true"><i></i>Sangría 0.1.1 <span>94.3%</span></button></li><li class="radar-leg-it" data-radar-lector="kriptapdf" title="Click to show or hide on the chart"><button type="button" aria-pressed="true"><i style="background:#c9a400"></i>KriptaPDF The Two Towers 53b5cea <span>93.6%</span></button></li><li class="radar-leg-it" data-radar-lector="reader-core" title="Click to show or hide on the chart"><button type="button" aria-pressed="true"><i></i>reader-core 0.5.1 <span>92.8%</span></button></li><li class="radar-leg-it" data-radar-lector="gopdf" title="Click to show or hide on the chart"><button type="button" aria-pressed="true"><i style="background:#8a8a8a"></i>goPDF 0.1.5 <span>91.1%</span></button></li></ul></div>
     <ul class="leyenda">
       <li><span class="bien" style="padding:0 .3em">N/M</span> tests passed on that axis (more is better) · <span class="lim">—</span> not measured on that axis</li>
       <li><strong>Fidelity</strong>: closeness to the correct answer, in percent; anything not drawn or drawn wrong is worth zero</li>
-      <li><strong>Interactivity</strong>: smoothness score for flipping pages, jumping, zooming and opening a giant document (more is better)</li>
+      <li><strong>Interactivity</strong>: smoothness score for flipping pages, opening and zooming ordinary and giant documents (more is better)</li>
       <li><strong>Real</strong>: percentage of pages from other people's PDFs drawn the way the mature readers do</li>
       <li><strong>Score</strong>: the average of Performance, Interactivity, Fidelity, Stability and Conformance, multiplied by the basics (the average of Everyday and Real). Being fast doesn't make up for botching an ordinary page</li>
     </ul></div></main>

@@ -701,6 +701,7 @@
     },
 
     motivos: {
+      "Solo dibuja una franja de las mallas, abajo: el resto de la página sale en blanco": "只画出了网格最下面的一条，页面其余部分是空白",
       "No sale el fractal: solo están la hoja grande de muestra y las figuras sueltas": "分形没有画出来：只有那片放大的样本叶子和零散图形",
       'se tarda demasiado': '太慢了，等不起',
       'Presupuesto agotado (rasterizado)': '预算耗尽（光栅化）',
@@ -926,7 +927,7 @@
       pdfinitivo: "v0.1.5 扛住 当时的 74 个用例中的 67 个，fuzzing 150/150。在专门针对它的 motas_colores 上内存耗尽：它把连续的零长度描边攒成批次，每换一次颜色就占用约 64 KB。在 longitud_cadena 上崩溃（栈溢出），在 diccionario_ancho（页面资源里有 40 万个名字）上卡死。审查中记下、但没有用例的：juntar_guiones 的开销是平方级、图案最多嵌套 192 层，以及带很多 SOS 标记的 JPEG，每遇到一个就整张解码一遍。另外在 objstm_propio（把自己的对象数存在自己里面的 object stream） 上卡死。另外在 trailer_miles 上卡死。另外在 form_doble 上卡死。另外在 patron_propio 上耗尽内存。",
       onlyoffice: '测试结果：遇到 5 万层的页面树（arbol_hondo）被 SIGSEGV 干掉，遇到 20 万个不闭合的嵌套裁剪（clip_hondo）卡死，遇到 4 万个没有 Q 的 q 加上 10 万个数字的虚线模式（guion_q）爆内存：每个 q 都把整个图形状态（虚线也算在内）复制一遍。另外，在 guion_lejano 上卡死。另外在 objstm_propio（把自己的对象数存在自己里面的 object stream） 上崩溃。另外在 guion_absurdo, capas_ciclo 和 trailer_miles 上卡死。另外在 patron_propio 上崩溃。',
       galgo: '测试结果：扛住 当时的 74 个用例中的 73 个。面对恶意 PDF 只会 panic、abort 和无上限的内存增长（Deflate 区域、Trozos；documento.rs:628 的预测器溢出），不会损坏内存。另外在 arbol_ciclo_ancho 上卡死。',
-      corchete: "0.14 扛住 当时的 74 个用例中的 68 个和 150 个变异中的 148 个：从不崩溃，但在 motas_colores、fuente_directa、ps4_negada、puntos_grosor 和 fuentes_alias 上要想 45 秒以上。它是单线程解释器，活儿一重就干不完。另外在 ps4_ramas（64 层嵌套的 `if`） 上卡死。",
+      corchete: "0.19（PR 107）扛住了 127 个用例中的 123 个和全部模糊测试（150/150）：没有一个能让它崩溃或耗尽内存。剩下的四个让它想了 45 秒以上：contenidos_miles、fuentes_alias、flujo_repetido 和 form_rejilla。它只用一个线程，也不保存已经画过的东西，所以重复的内容对它来说代价很高。",
       centollo: "v1.5.0 扛住全部 当时的 74 个用例，fuzzing 150/150：修好了击倒 1.4.0 的两个用例 indexed_ciclo 和 cadena_repetida。审查中记下、但没有用例的：带微小虚线的描边会先加宽再存起来，最多 4096 条，而且不计算占用（src/native/draw/deferred.rs）；一百条、每条 60,000 段的描边会用到 4.2 GB，不过那一页也会卡死成熟的引擎。",
       zigzagpdf: "v0.1.5（PR #71）扛住 当时的 74 个用例中的 71 个，fuzzing 150/150。它倒在从它的审查中得出的用例上：一张宽度只有一个像素、TIFF 预测器却自称有 32 个颜色分量的图像会让它崩溃（减法减到了行外；image.zig:331）。只在代码里读到、没有用例的：如果 /Encrypt 字典放在 object stream 里，它会留着指向之后被释放的内存的名字（crypt.zig:85）。剩下的只是开销问题：在 knockout 组里，带透明度的元素会画两遍，嵌套时每一层工作量翻倍。另外在 trailer_miles 上卡死。另外在 patron_propio 上卡死。",
       thorpedf: "模糊测试全部扛住（150/150），当时的 74 个用例中扛住 71 个：在 union_enorme 中，UBSan 发现它把一个放不下的坐标转换成整数（thp_trazador_2d.c:2268），普通构建下没有动静。另外，在真实 PDF 语料库的 815 页中有 36 页会崩溃。审查时记下的：带 z 缩写的 ASCII85，以及嵌套的 Form。在 UBSan 下，它还倒在 guion_absurdo 上，普通版本里不声不响。另外在 patron_propio 上崩溃。",

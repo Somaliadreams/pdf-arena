@@ -52,5 +52,7 @@
  "pdfinitivo:ovillo:1": "Sale una mancha maciza en un lado de la figura, que es simétrica: con unas semillas pasa y con otras no",
  "cotapdf:ovillo:1": "Sale una mancha maciza en un lado de la figura, que es simétrica",
  "legio:guiones:1": "Pinta las líneas continuas y se pierde el dibujo: con guiones más gruesos sí respeta la proporción de guion y hueco",
- "pdfjs:malla:1": "Mezcla mal las dos mallas cuando el diccionario lleva /SMask antes que /BM: sale una translúcida encima de la otra. El orden de las claves no significa nada en un PDF"
+ "pdfjs:malla:1": "Mezcla mal las dos mallas cuando el diccionario lleva /SMask antes que /BM: sale una translúcida encima de la otra. El orden de las claves no significa nada en un PDF",
+ "corchete:guiones:1": "Pinta las líneas continuas y se pierde el dibujo: con guiones más gruesos sí respeta la proporción de guion y hueco",
+ "corchete:malla:1": "Solo dibuja una franja de las mallas, abajo: el resto de la página sale en blanco"
 }

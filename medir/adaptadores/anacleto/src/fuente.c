@@ -346,6 +346,8 @@ struct Fuente {
     const uint8_t *hmtx;
     const uint8_t *cmap4, *cmap4_fin;
     const uint8_t *cmap12, *cmap12_fin;
+    const uint8_t *cmap_sym, *cmap_sym_fin;  // Microsoft Symbol (3, 0) formato 4
+    int simbolica;                           // /Flags & 4
 
     Cff cff;
     T1 t1;
@@ -453,21 +455,69 @@ static const TablaTTF *ttf_tabla(const Fuente *f, const char *nombre) {
     return NULL;
 }
 
-static int ttf_carga_tablas(Fuente *f) {
+// Devuelve el estilo (bit 0 = negrita, bit 1 = cursiva) de la cara SFNT en
+// `base`, o -1 si la cabecera no es válida.
+static int ttf_estilo_cara(const Fuente *f, uint32_t base) {
+    if ((uint64_t)base + 12 > f->n) return -1;
+    uint32_t version = u32(f->datos + base);
+    if (version != 0x00010000u && version != 0x74727565u && version != 0x4F54544Fu) return -1;
+    int ntablas = u16(f->datos + base + 4);
+    if (ntablas <= 0 || ntablas > TTF_MAX_TABLAS) return -1;
+    if ((uint64_t)base + 12 + (uint64_t)ntablas * 16 > f->n) return -1;
+    int mac_style = -1;
+    int fs_sel = -1;
+    uint32_t tag_head = etiqueta("head");
+    uint32_t tag_os2 = etiqueta("OS/2");
+    for (int k = 0; k < ntablas; k++) {
+        const uint8_t *p = f->datos + base + 12 + (size_t)k * 16;
+        uint32_t tag = u32(p);
+        uint32_t off = u32(p + 8);
+        uint32_t len = u32(p + 12);
+        if ((size_t)off > f->n || (size_t)len > f->n - off) return -1;
+        if (tag == tag_head && len >= 46) mac_style = u16(f->datos + off + 44);
+        else if (tag == tag_os2 && len >= 64) fs_sel = u16(f->datos + off + 62);
+    }
+    int est = (mac_style >= 0) ? (mac_style & 3) : 0;
+    if (est == 0 && fs_sel >= 0) {
+        if (fs_sel & 0x20) est |= 1;
+        if (fs_sel & 0x01) est |= 2;
+    }
+    return est;
+}
+
+static int ttf_carga_tablas(Fuente *f, int cara, int estilo_buscado) {
     if (f->n < 12) return -1;
     uint32_t base = 0;
-    if (f->n >= 16 && memcmp(f->datos, "ttcf", 4) == 0) {
+    if (memcmp(f->datos, "ttcf", 4) == 0) {
+        uint32_t ttc_ver = u32(f->datos + 4);
+        if (ttc_ver != 0x00010000u && ttc_ver != 0x00020000u) return -1;
         uint32_t ncaras = u32(f->datos + 8);
-        if (ncaras == 0) return -1;
-        base = u32(f->datos + 12);
-        if ((size_t)base + 12 > f->n) return -1;
+        if (ncaras == 0 || (uint64_t)12 + (uint64_t)ncaras * 4 > f->n) return -1;
+        uint32_t elegida = 0;
+        if (cara >= 0) {
+            if ((uint32_t)cara >= ncaras) return -1;
+            elegida = (uint32_t)cara;
+        } else if (estilo_buscado >= 0) {
+            uint32_t lim = ncaras < 64u ? ncaras : 64u;
+            for (uint32_t i = 0; i < lim; i++) {
+                uint32_t off_i = u32(f->datos + 12 + (size_t)i * 4);
+                if (ttf_estilo_cara(f, off_i) == (estilo_buscado & 3)) {
+                    elegida = i;
+                    break;
+                }
+            }
+        }
+        base = u32(f->datos + 12 + (size_t)elegida * 4);
+        if ((uint64_t)base + 12 > f->n) return -1;
+    } else if (cara > 0) {
+        return -1;
     }
     f->base = base;
     uint32_t version = u32(f->datos + base);
     if (version != 0x00010000u && version != 0x74727565u && version != 0x4F54544Fu) return -1;
     int ntablas = u16(f->datos + base + 4);
     if (ntablas <= 0 || ntablas > TTF_MAX_TABLAS) return -1;
-    if ((size_t)base + 12 + (size_t)ntablas * 16 > f->n) return -1;
+    if ((uint64_t)base + 12 + (uint64_t)ntablas * 16 > f->n) return -1;
     f->ntablas = ntablas;
     for (int k = 0; k < ntablas; k++) {
         const uint8_t *p = f->datos + base + 12 + (size_t)k * 16;
@@ -520,6 +570,11 @@ static int ttf_cmap_prepara(Fuente *f) {
             uint32_t largo = u16(sub + 2);
             if (largo < 16u + 8u * (uint32_t)seg) continue;
             if ((size_t)off + largo > (size_t)(fin - c)) continue;
+            if (pid == 3 && eid == 0) {
+                f->cmap_sym = sub;
+                f->cmap_sym_fin = sub + largo;
+                continue;
+            }
             int puntos = 50;
             if (pid == 3 && eid == 1) puntos += 20;
             else if (pid == 0) puntos += 10;
@@ -531,7 +586,7 @@ static int ttf_cmap_prepara(Fuente *f) {
             }
         }
     }
-    return (f->cmap4 || f->cmap12) ? 0 : -1;
+    return (f->cmap4 || f->cmap12 || f->cmap_sym) ? 0 : -1;
 }
 
 static int ttf_prepara(Fuente *f) {
@@ -573,7 +628,9 @@ static int ttf_prepara(Fuente *f) {
         if (!cff) return -1;  // sin contornos: no sirve
         if (cff_prepara(f, cff) != 0) return -1;
     }
-    return ttf_cmap_prepara(f);
+    // TrueType sin cmap sigue siendo útil para dibujar por GID (fuente_glifo_gid).
+    (void)ttf_cmap_prepara(f);
+    return 0;
 }
 
 static uint32_t ttf_loca(const Fuente *f, int gid) {
@@ -582,8 +639,54 @@ static uint32_t ttf_loca(const Fuente *f, int gid) {
     return (uint32_t)u16(f->loca + (size_t)gid * 2) * 2;
 }
 
+static int ttf_cmap4_busca(const Fuente *f, const uint8_t *s, const uint8_t *fin_s, int u) {
+    if (!s || u < 0 || u > 0xFFFF) return 0;
+    int seg = u16(s + 6) / 2;
+    if (seg <= 0) return 0;
+    const uint8_t *fin = s + 14;
+    const uint8_t *ini = fin + (size_t)seg * 2 + 2;
+    const uint8_t *delta = ini + (size_t)seg * 2;
+    const uint8_t *rango = delta + (size_t)seg * 2;
+    int lo = 0, hi = seg;
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        if (u16(fin + (size_t)mid * 2) < u) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo >= seg) return 0;
+    int inicio = u16(ini + (size_t)lo * 2);
+    if (u < inicio) return 0;
+    int d = i16(delta + (size_t)lo * 2);
+    int ro = i16(rango + (size_t)lo * 2);
+    int gid;
+    if (ro == 0) {
+        gid = (u + d) & 0xFFFF;
+    } else {
+        if (ro < 0) return 0;
+        size_t pos = (size_t)(rango - s) + (size_t)lo * 2 + (size_t)ro +
+                     (size_t)(u - inicio) * 2;
+        if (pos + 2 > (size_t)(fin_s - s)) return 0;
+        gid = u16(s + pos);
+        if (gid != 0) gid = (gid + d) & 0xFFFF;
+    }
+    return (gid > 0 && gid < f->num_glifos) ? gid : 0;
+}
+
+static int ttf_glifo_simbolico(const Fuente *f, int codigo) {
+    if (!f || !f->cmap_sym || codigo < 0) return 0;
+    if (codigo <= 0xFF) {
+        int g = ttf_cmap4_busca(f, f->cmap_sym, f->cmap_sym_fin, 0xF000 + codigo);
+        if (g > 0) return g;
+    }
+    return ttf_cmap4_busca(f, f->cmap_sym, f->cmap_sym_fin, codigo);
+}
+
 static int ttf_glifo_por_unicode(const Fuente *f, int u) {
     if (u < 0) return 0;
+    if (f->simbolica && f->cmap_sym) {
+        int g = ttf_glifo_simbolico(f, u);
+        if (g > 0) return g;
+    }
     if (f->cmap12) {
         const uint8_t *s = f->cmap12;
         uint32_t ng = u32(s + 12);
@@ -603,37 +706,10 @@ static int ttf_glifo_por_unicode(const Fuente *f, int u) {
         }
     }
     if (f->cmap4 && u <= 0xFFFF) {
-        const uint8_t *s = f->cmap4;
-        int seg = u16(s + 6) / 2;
-        if (seg <= 0) return 0;
-        const uint8_t *fin = s + 14;
-        const uint8_t *ini = fin + (size_t)seg * 2 + 2;
-        const uint8_t *delta = ini + (size_t)seg * 2;
-        const uint8_t *rango = delta + (size_t)seg * 2;
-        int lo = 0, hi = seg;
-        while (lo < hi) {
-            int mid = (lo + hi) / 2;
-            if (u16(fin + (size_t)mid * 2) < u) lo = mid + 1;
-            else hi = mid;
-        }
-        if (lo >= seg) return 0;
-        int inicio = u16(ini + (size_t)lo * 2);
-        if (u < inicio) return 0;
-        int d = i16(delta + (size_t)lo * 2);
-        int ro = i16(rango + (size_t)lo * 2);
-        int gid;
-        if (ro == 0) {
-            gid = (u + d) & 0xFFFF;
-        } else {
-            if (ro < 0) return 0;
-            size_t pos = (size_t)(rango - s) + (size_t)lo * 2 + (size_t)ro +
-                         (size_t)(u - inicio) * 2;
-            if (pos + 2 > (size_t)(f->cmap4_fin - s)) return 0;
-            gid = u16(s + pos);
-            if (gid != 0) gid = (gid + d) & 0xFFFF;
-        }
-        return (gid > 0 && gid < f->num_glifos) ? gid : 0;
+        int g = ttf_cmap4_busca(f, f->cmap4, f->cmap4_fin, u);
+        if (g > 0) return g;
     }
+    if (f->cmap_sym) return ttf_glifo_simbolico(f, u);
     return 0;
 }
 
@@ -1304,6 +1380,62 @@ static void t2_ancho(T2 *t, int esperados) {
     t->ancho_visto = 1;
 }
 
+static const char *const t1_standard[256];
+static int t1_a_int(double v);
+static int t2_ejecuta(T2 *t, const uint8_t *p, const uint8_t *fin);
+
+// Operador obsoleto seac en endchar tipo 2 (adx ady bchar achar endchar,
+// TechNote #5177 §4.3): compone glifo base y acento desde StandardEncoding.
+static int cff_seac(T2 *t, int bchar, int achar, double adx, double ady) {
+    if (!t->f || t->prof >= 4) return t->prof >= 4 ? -1 : 0;
+    if (bchar < 0 || bchar > 255 || achar < 0 || achar > 255) return 0;
+    const char *nb = t1_standard[bchar], *na = t1_standard[achar];
+    int gb = cff_gid_por_nombre(t->f, nb);
+    int ga = cff_gid_por_nombre(t->f, na);
+    if (gb <= 0 || ga <= 0 || !t->f->cff.charstrings_off) return 0;
+    if ((uint32_t)gb >= t->f->cff.ncharstrings || (uint32_t)ga >= t->f->cff.ncharstrings)
+        return 0;
+
+    const uint8_t *fin_b, *fin_a;
+    const uint8_t *pb = cff_objeto(t->f->cff.charstrings, t->f->cff.charstrings_off,
+                                   t->f->cff.charstrings_tam, (uint32_t)gb, &fin_b);
+    T2 tb;
+    memset(&tb, 0, sizeof tb);
+    tb.f = t->f;
+    tb.r = t->r;
+    tb.prof = t->prof + 1;
+    tb.operaciones = t->operaciones;
+    int res = t2_ejecuta(&tb, pb, fin_b);
+    t->operaciones = tb.operaciones;
+    if (res != 0) return -1;
+
+    const uint8_t *pa = cff_objeto(t->f->cff.charstrings, t->f->cff.charstrings_off,
+                                   t->f->cff.charstrings_tam, (uint32_t)ga, &fin_a);
+    size_t desde_a = t->r->n;
+    T2 ta;
+    memset(&ta, 0, sizeof ta);
+    ta.f = t->f;
+    ta.r = t->r;
+    ta.prof = t->prof + 1;
+    ta.operaciones = t->operaciones;
+    res = t2_ejecuta(&ta, pa, fin_a);
+    t->operaciones = ta.operaciones;
+    if (res != 0) return -1;
+    for (size_t k = desde_a; k < t->r->n; k++) {
+        GlifoSegmento *s = &t->r->segmentos[k];
+        if (s->tipo == GLIFO_CERRAR) continue;
+        s->destino.x += adx;
+        s->destino.y += ady;
+        if (s->tipo == GLIFO_CURVA) {
+            s->c1.x += adx;
+            s->c1.y += ady;
+            s->c2.x += adx;
+            s->c2.y += ady;
+        }
+    }
+    return 0;
+}
+
 static int t2_ejecuta(T2 *t, const uint8_t *p, const uint8_t *fin) {
     while (p < fin) {
         // Contador de operaciones, no solo profundidad: un callsubr que se
@@ -1519,7 +1651,7 @@ static int t2_ejecuta(T2 *t, const uint8_t *p, const uint8_t *fin) {
             }
             case 11:  // return
                 return 0;
-            case 14:  // endchar
+            case 14: {  // endchar
                 if (!t->ancho_visto) {
                     if (t->n == 1 || t->n == 5) {
                         memmove(t->pila, t->pila + 1,
@@ -1528,10 +1660,17 @@ static int t2_ejecuta(T2 *t, const uint8_t *p, const uint8_t *fin) {
                     }
                     t->ancho_visto = 1;
                 }
+                int es_seac = (t->n >= 4);
+                double adx = es_seac ? t->pila[t->n - 4] : 0;
+                double ady = es_seac ? t->pila[t->n - 3] : 0;
+                int bchar = es_seac ? t1_a_int(t->pila[t->n - 2]) : -1;
+                int achar = es_seac ? t1_a_int(t->pila[t->n - 1]) : -1;
                 t->n = 0;
                 if (t->r->n > 0 && t->r->segmentos[t->r->n - 1].tipo != GLIFO_CERRAR)
                     if (glifo_cerrar(t->r) != 0) return -1;
+                if (es_seac && t->f) return cff_seac(t, bchar, achar, adx, ady);
                 return 0;
+            }
             case 12: {  // escape
                 if (p >= fin) return -1;
                 int b2 = *p++;
@@ -2377,6 +2516,8 @@ struct SustitutaCompartida {
 
 static SustitutaCompartida sustitutas[SUSTITUTAS_COMPARTIDAS];
 
+static Fuente *fuente_ttf_estilo(const uint8_t *datos, size_t n, int cara, int estilo_buscado);
+
 // Intenta cargar una fuente del sistema para poder dibujar los glifos. Es
 // best-effort: sin ella todo sigue funcionando con cajas del ancho correcto.
 static void carga_sustituta(Fuente *f) {
@@ -2392,22 +2533,24 @@ static void carga_sustituta(Fuente *f) {
     const char *candidatas[8];
     int k = 0;
     const char *mac = sustituta_mac(f->familia, f->estilo);
-    if (mac) candidatas[k++] = mac;
     switch (f->familia) {
         case FAM_HELVETICA:
             candidatas[k++] = "/System/Library/Fonts/Helvetica.ttc";
+            if (mac) candidatas[k++] = mac;
             candidatas[k++] = "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf";
             candidatas[k++] = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
             candidatas[k++] = "/usr/share/fonts/truetype/freefont/FreeSans.ttf";
             break;
         case FAM_TIMES:
             candidatas[k++] = "/System/Library/Fonts/Times.ttc";
+            if (mac) candidatas[k++] = mac;
             candidatas[k++] = "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf";
             candidatas[k++] = "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf";
             candidatas[k++] = "/usr/share/fonts/truetype/freefont/FreeSerif.ttf";
             break;
         case FAM_COURIER:
             candidatas[k++] = "/System/Library/Fonts/Courier.ttc";
+            if (mac) candidatas[k++] = mac;
             candidatas[k++] = "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf";
             candidatas[k++] = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf";
             candidatas[k++] = "/usr/share/fonts/truetype/freefont/FreeMono.ttf";
@@ -2426,8 +2569,9 @@ static void carga_sustituta(Fuente *f) {
         size_t n = 0;
         uint8_t *datos = mapear_fichero(candidatas[i], &n);
         if (!datos) continue;
-        Fuente *s = fuente_ttf(datos, n);
-        if (!s) {
+        Fuente *s = fuente_ttf_estilo(datos, n, -1, f->estilo);
+        if (!s || (!s->cmap4 && !s->cmap12 && !s->cmap_sym)) {
+            if (s) fuente_libre(s);
             munmap(datos, n);
             continue;
         }
@@ -2836,20 +2980,227 @@ int codificacion_a_unicode(const char *nombre, int codigo) {
     return tabla[codigo] ? tabla[codigo] : -1;
 }
 
+// Subconjunto ordenado (ASCII) de la Adobe Glyph List: latinos acentuados,
+// griego, símbolos matemáticos/TeX y nombres ZapfDingbats a1..a206.
+typedef struct {
+    const char *nombre;
+    uint16_t uni;
+} AglEntrada;
+
+static const AglEntrada agl_tabla[] = {
+    {"AE",0x00C6}, {"Aacute",0x00C1}, {"Abreve",0x0102}, {"Acircumflex",0x00C2}, {"Adieresis",0x00C4},
+    {"Agrave",0x00C0}, {"Alpha",0x0391}, {"Amacron",0x0100}, {"Aogonek",0x0104}, {"Aring",0x00C5},
+    {"Atilde",0x00C3}, {"Beta",0x0392}, {"Cacute",0x0106}, {"Ccaron",0x010C}, {"Ccedilla",0x00C7},
+    {"Ccircumflex",0x0108}, {"Cdotaccent",0x010A}, {"Chi",0x03A7}, {"Dcaron",0x010E}, {"Dcroat",0x0110},
+    {"Delta",0x0394}, {"Eacute",0x00C9}, {"Ebreve",0x0114}, {"Ecaron",0x011A}, {"Ecircumflex",0x00CA},
+    {"Edieresis",0x00CB}, {"Edotaccent",0x0116}, {"Egrave",0x00C8}, {"Emacron",0x0112}, {"Eogonek",0x0118},
+    {"Epsilon",0x0395}, {"Eta",0x0397}, {"Eth",0x00D0}, {"Euro",0x20AC}, {"Gamma",0x0393},
+    {"Gbreve",0x011E}, {"Gcircumflex",0x011C}, {"Gcommaaccent",0x0122}, {"Gdotaccent",0x0120}, {"Hbar",0x0126},
+    {"Hcircumflex",0x0124}, {"IJ",0x0132}, {"Iacute",0x00CD}, {"Ibreve",0x012C}, {"Icircumflex",0x00CE},
+    {"Idieresis",0x00CF}, {"Idotaccent",0x0130}, {"Ifraktur",0x2111}, {"Igrave",0x00CC}, {"Imacron",0x012A},
+    {"Iogonek",0x012E}, {"Iota",0x0399}, {"Itilde",0x0128}, {"Jcircumflex",0x0134}, {"Kappa",0x039A},
+    {"Kcommaaccent",0x0136}, {"Lacute",0x0139}, {"Lambda",0x039B}, {"Lcaron",0x013D}, {"Lcommaaccent",0x013B},
+    {"Ldot",0x013F}, {"Lslash",0x0141}, {"Mu",0x039C}, {"Nacute",0x0143}, {"Ncaron",0x0147},
+    {"Ncommaaccent",0x0145}, {"Ntilde",0x00D1}, {"Nu",0x039D}, {"OE",0x0152}, {"Oacute",0x00D3},
+    {"Obreve",0x014E}, {"Ocircumflex",0x00D4}, {"Odieresis",0x00D6}, {"Ograve",0x00D2}, {"Ohm",0x2126},
+    {"Ohungarumlaut",0x0150}, {"Omacron",0x014C}, {"Omega",0x03A9}, {"Omicron",0x039F}, {"Oslash",0x00D8},
+    {"Otilde",0x00D5}, {"Phi",0x03A6}, {"Pi",0x03A0}, {"Psi",0x03A8}, {"Racute",0x0154},
+    {"Rcaron",0x0158}, {"Rcommaaccent",0x0156}, {"Rfraktur",0x211C}, {"Rho",0x03A1}, {"Sacute",0x015A},
+    {"Scaron",0x0160}, {"Scedilla",0x015E}, {"Scircumflex",0x015C}, {"Scommaaccent",0x0218}, {"Sigma",0x03A3},
+    {"Tau",0x03A4}, {"Tbar",0x0166}, {"Tcaron",0x0164}, {"Tcedilla",0x0162}, {"Tcommaaccent",0x021A},
+    {"Theta",0x0398}, {"Thorn",0x00DE}, {"Uacute",0x00DA}, {"Ubreve",0x016C}, {"Ucircumflex",0x00DB},
+    {"Udieresis",0x00DC}, {"Ugrave",0x00D9}, {"Uhungarumlaut",0x0170}, {"Umacron",0x016A}, {"Uogonek",0x0172},
+    {"Upsilon",0x03A5}, {"Upsilon1",0x03D2}, {"Uring",0x016E}, {"Utilde",0x0168}, {"Wcircumflex",0x0174},
+    {"Xi",0x039E}, {"Yacute",0x00DD}, {"Ycircumflex",0x0176}, {"Ydieresis",0x0178}, {"Zacute",0x0179},
+    {"Zcaron",0x017D}, {"Zdotaccent",0x017B}, {"Zeta",0x0396}, {"a1",0x2701}, {"a10",0x2721},
+    {"a100",0x275E}, {"a101",0x2761}, {"a102",0x2762}, {"a103",0x2763}, {"a104",0x2764},
+    {"a105",0x2710}, {"a106",0x2765}, {"a107",0x2766}, {"a108",0x2767}, {"a109",0x2660},
+    {"a11",0x261B}, {"a110",0x2665}, {"a111",0x2666}, {"a112",0x2663}, {"a117",0x2709},
+    {"a118",0x2708}, {"a119",0x2707}, {"a12",0x261E}, {"a120",0x2460}, {"a121",0x2461},
+    {"a122",0x2462}, {"a123",0x2463}, {"a124",0x2464}, {"a125",0x2465}, {"a126",0x2466},
+    {"a127",0x2467}, {"a128",0x2468}, {"a129",0x2469}, {"a13",0x270C}, {"a130",0x2776},
+    {"a131",0x2777}, {"a132",0x2778}, {"a133",0x2779}, {"a134",0x277A}, {"a135",0x277B},
+    {"a136",0x277C}, {"a137",0x277D}, {"a138",0x277E}, {"a139",0x277F}, {"a14",0x270D},
+    {"a140",0x2780}, {"a141",0x2781}, {"a142",0x2782}, {"a143",0x2783}, {"a144",0x2784},
+    {"a145",0x2785}, {"a146",0x2786}, {"a147",0x2787}, {"a148",0x2788}, {"a149",0x2789},
+    {"a15",0x270E}, {"a150",0x278A}, {"a151",0x278B}, {"a152",0x278C}, {"a153",0x278D},
+    {"a154",0x278E}, {"a155",0x278F}, {"a156",0x2790}, {"a157",0x2791}, {"a158",0x2792},
+    {"a159",0x2793}, {"a16",0x270F}, {"a160",0x2794}, {"a161",0x2192}, {"a162",0x27A3},
+    {"a163",0x2194}, {"a164",0x2195}, {"a165",0x2799}, {"a166",0x279B}, {"a167",0x279C},
+    {"a168",0x279D}, {"a169",0x279E}, {"a17",0x2711}, {"a170",0x279F}, {"a171",0x27A0},
+    {"a172",0x27A1}, {"a173",0x27A2}, {"a174",0x27A4}, {"a175",0x27A5}, {"a176",0x27A6},
+    {"a177",0x27A7}, {"a178",0x27A8}, {"a179",0x27A9}, {"a18",0x2712}, {"a180",0x27AB},
+    {"a181",0x27AD}, {"a182",0x27AF}, {"a183",0x27B2}, {"a184",0x27B3}, {"a185",0x27B5},
+    {"a186",0x27B8}, {"a187",0x27BA}, {"a188",0x27BB}, {"a189",0x27BC}, {"a19",0x2713},
+    {"a190",0x27BD}, {"a191",0x27BE}, {"a192",0x279A}, {"a193",0x27AA}, {"a194",0x27B6},
+    {"a195",0x27B9}, {"a196",0x2798}, {"a197",0x27B4}, {"a198",0x27B7}, {"a199",0x27AC},
+    {"a2",0x2702}, {"a20",0x2714}, {"a200",0x27AE}, {"a201",0x27B1}, {"a202",0x2703},
+    {"a203",0x2750}, {"a204",0x2752}, {"a205",0x2039}, {"a206",0x2770}, {"a21",0x2715},
+    {"a22",0x2716}, {"a23",0x2717}, {"a24",0x2718}, {"a25",0x2719}, {"a26",0x271A},
+    {"a27",0x271B}, {"a28",0x271C}, {"a29",0x2722}, {"a3",0x2704}, {"a30",0x2723},
+    {"a31",0x2724}, {"a32",0x2725}, {"a33",0x2726}, {"a34",0x2727}, {"a35",0x2605},
+    {"a36",0x2729}, {"a37",0x272A}, {"a38",0x272B}, {"a39",0x272C}, {"a4",0x260E},
+    {"a40",0x272D}, {"a41",0x272E}, {"a42",0x272F}, {"a43",0x2730}, {"a44",0x2731},
+    {"a45",0x2732}, {"a46",0x2733}, {"a47",0x2734}, {"a48",0x2735}, {"a49",0x2736},
+    {"a5",0x2706}, {"a50",0x2737}, {"a51",0x2738}, {"a52",0x2739}, {"a53",0x273A},
+    {"a54",0x273B}, {"a55",0x273C}, {"a56",0x273D}, {"a57",0x273E}, {"a58",0x273F},
+    {"a59",0x2740}, {"a6",0x271D}, {"a60",0x2741}, {"a61",0x2742}, {"a62",0x2743},
+    {"a63",0x2744}, {"a64",0x2745}, {"a65",0x2746}, {"a66",0x2747}, {"a67",0x2748},
+    {"a68",0x2749}, {"a69",0x274A}, {"a7",0x271E}, {"a70",0x274B}, {"a71",0x25CF},
+    {"a72",0x274D}, {"a73",0x25A0}, {"a74",0x274F}, {"a75",0x2751}, {"a76",0x25B2},
+    {"a77",0x25BC}, {"a78",0x25C6}, {"a79",0x2756}, {"a8",0x271F}, {"a81",0x25D7},
+    {"a82",0x2758}, {"a83",0x2759}, {"a84",0x275A}, {"a85",0x203A}, {"a86",0x2771},
+    {"a87",0x2772}, {"a88",0x2773}, {"a89",0x0028}, {"a9",0x2720}, {"a90",0x0029},
+    {"a91",0x276C}, {"a92",0x276D}, {"a93",0x276A}, {"a94",0x276B}, {"a95",0x007B},
+    {"a96",0x007D}, {"a97",0x275B}, {"a98",0x275C}, {"a99",0x275D}, {"aacute",0x00E1},
+    {"abreve",0x0103}, {"acircumflex",0x00E2}, {"acute",0x00B4}, {"adieresis",0x00E4}, {"ae",0x00E6},
+    {"agrave",0x00E0}, {"aleph",0x2135}, {"alpha",0x03B1}, {"amacron",0x0101}, {"ampersand",0x0026},
+    {"angle",0x2220}, {"angleleft",0x2329}, {"angleright",0x232A}, {"aogonek",0x0105}, {"approxequal",0x2248},
+    {"aring",0x00E5}, {"arrowboth",0x2194}, {"arrowdblboth",0x21D4}, {"arrowdbldown",0x21D3}, {"arrowdblleft",0x21D0},
+    {"arrowdblright",0x21D2}, {"arrowdblup",0x21D1}, {"arrowdown",0x2193}, {"arrowleft",0x2190}, {"arrowright",0x2192},
+    {"arrowup",0x2191}, {"asciicircum",0x005E}, {"asciitilde",0x007E}, {"asterisk",0x002A}, {"asteriskmath",0x2217},
+    {"at",0x0040}, {"atilde",0x00E3}, {"backslash",0x005C}, {"bar",0x007C}, {"beta",0x03B2},
+    {"braceleft",0x007B}, {"braceright",0x007D}, {"bracketleft",0x005B}, {"bracketright",0x005D}, {"breve",0x02D8},
+    {"brokenbar",0x00A6}, {"bullet",0x2022}, {"cacute",0x0107}, {"caron",0x02C7}, {"carriagereturn",0x21B5},
+    {"ccaron",0x010D}, {"ccedilla",0x00E7}, {"ccircumflex",0x0109}, {"cdotaccent",0x010B}, {"cedilla",0x00B8},
+    {"cent",0x00A2}, {"chi",0x03C7}, {"circlemultiply",0x2297}, {"circleplus",0x2295}, {"circumflex",0x02C6},
+    {"club",0x2663}, {"colon",0x003A}, {"comma",0x002C}, {"congruent",0x2245}, {"copyright",0x00A9},
+    {"currency",0x00A4}, {"dagger",0x2020}, {"daggerdbl",0x2021}, {"dcaron",0x010F}, {"dcroat",0x0111},
+    {"degree",0x00B0}, {"delta",0x03B4}, {"diamond",0x2666}, {"dieresis",0x00A8}, {"divide",0x00F7},
+    {"divisionslash",0x2215}, {"dollar",0x0024}, {"dotaccent",0x02D9}, {"dotlessi",0x0131}, {"dotlessj",0x0237},
+    {"dotmath",0x22C5}, {"eacute",0x00E9}, {"ebreve",0x0115}, {"ecaron",0x011B}, {"ecircumflex",0x00EA},
+    {"edieresis",0x00EB}, {"edotaccent",0x0117}, {"egrave",0x00E8}, {"eight",0x0038}, {"element",0x2208},
+    {"ellipsis",0x2026}, {"emacron",0x0113}, {"emdash",0x2014}, {"emptyset",0x2205}, {"endash",0x2013},
+    {"eogonek",0x0119}, {"epsilon",0x03B5}, {"equal",0x003D}, {"equivalence",0x2261}, {"eta",0x03B7},
+    {"eth",0x00F0}, {"exclam",0x0021}, {"exclamdown",0x00A1}, {"existential",0x2203}, {"ff",0xFB00},
+    {"ffi",0xFB03}, {"ffl",0xFB04}, {"fi",0xFB01}, {"figuredash",0x2012}, {"five",0x0035},
+    {"fl",0xFB02}, {"florin",0x0192}, {"four",0x0034}, {"fraction",0x2044}, {"gamma",0x03B3},
+    {"gbreve",0x011F}, {"gcircumflex",0x011D}, {"gcommaaccent",0x0123}, {"gdotaccent",0x0121}, {"germandbls",0x00DF},
+    {"grave",0x0060}, {"greater",0x003E}, {"greaterequal",0x2265}, {"guillemotleft",0x00AB}, {"guillemotright",0x00BB},
+    {"guilsinglleft",0x2039}, {"guilsinglright",0x203A}, {"hbar",0x0127}, {"hcircumflex",0x0125}, {"heart",0x2665},
+    {"hungarumlaut",0x02DD}, {"hyphen",0x002D}, {"iacute",0x00ED}, {"ibreve",0x012D}, {"icircumflex",0x00EE},
+    {"idieresis",0x00EF}, {"igrave",0x00EC}, {"ij",0x0133}, {"imacron",0x012B}, {"infinity",0x221E},
+    {"integral",0x222B}, {"intersection",0x2229}, {"iogonek",0x012F}, {"iota",0x03B9}, {"itilde",0x0129},
+    {"jcircumflex",0x0135}, {"kappa",0x03BA}, {"kcommaaccent",0x0137}, {"lacute",0x013A}, {"lambda",0x03BB},
+    {"lcaron",0x013E}, {"lcommaaccent",0x013C}, {"ldot",0x0140}, {"less",0x003C}, {"lessequal",0x2264},
+    {"logicaland",0x2227}, {"logicalnot",0x00AC}, {"logicalor",0x2228}, {"longs",0x017F}, {"lozenge",0x25CA},
+    {"lslash",0x0142}, {"macron",0x00AF}, {"minus",0x2212}, {"minute",0x2032}, {"mu",0x00B5},
+    {"multiply",0x00D7}, {"nabla",0x2207}, {"nacute",0x0144}, {"nbspace",0x00A0}, {"ncaron",0x0148},
+    {"ncommaaccent",0x0146}, {"nine",0x0039}, {"notelement",0x2209}, {"notequal",0x2260}, {"notsubset",0x2284},
+    {"ntilde",0x00F1}, {"nu",0x03BD}, {"numbersign",0x0023}, {"oacute",0x00F3}, {"obreve",0x014F},
+    {"ocircumflex",0x00F4}, {"odieresis",0x00F6}, {"oe",0x0153}, {"ogonek",0x02DB}, {"ograve",0x00F2},
+    {"ohungarumlaut",0x0151}, {"omacron",0x014D}, {"omega",0x03C9}, {"omega1",0x03D6}, {"omicron",0x03BF},
+    {"one",0x0031}, {"onedotenleader",0x2024}, {"onehalf",0x00BD}, {"onequarter",0x00BC}, {"onesuperior",0x00B9},
+    {"openbullet",0x25E6}, {"ordfeminine",0x00AA}, {"ordmasculine",0x00BA}, {"oslash",0x00F8}, {"otilde",0x00F5},
+    {"paragraph",0x00B6}, {"parenleft",0x0028}, {"parenright",0x0029}, {"partialdiff",0x2202}, {"percent",0x0025},
+    {"period",0x002E}, {"periodcentered",0x00B7}, {"perpendicular",0x22A5}, {"perthousand",0x2030}, {"phi",0x03C6},
+    {"phi1",0x03D5}, {"pi",0x03C0}, {"plus",0x002B}, {"plusminus",0x00B1}, {"product",0x220F},
+    {"propersubset",0x2282}, {"propersuperset",0x2283}, {"proportional",0x221D}, {"psi",0x03C8}, {"question",0x003F},
+    {"questiondown",0x00BF}, {"quotedbl",0x0022}, {"quotedblbase",0x201E}, {"quotedblleft",0x201C}, {"quotedblright",0x201D},
+    {"quoteleft",0x2018}, {"quoteright",0x2019}, {"quotesinglbase",0x201A}, {"quotesingle",0x0027}, {"racute",0x0155},
+    {"radical",0x221A}, {"rcaron",0x0159}, {"rcommaaccent",0x0157}, {"reflexsubset",0x2286}, {"reflexsuperset",0x2287},
+    {"registered",0x00AE}, {"rho",0x03C1}, {"ring",0x02DA}, {"sacute",0x015B}, {"scaron",0x0161},
+    {"scedilla",0x015F}, {"scircumflex",0x015D}, {"scommaaccent",0x0219}, {"second",0x2033}, {"section",0x00A7},
+    {"semicolon",0x003B}, {"seven",0x0037}, {"sigma",0x03C3}, {"sigma1",0x03C2}, {"similar",0x223C},
+    {"six",0x0036}, {"slash",0x002F}, {"softhyphen",0x00AD}, {"space",0x0020}, {"spade",0x2660},
+    {"sterling",0x00A3}, {"suchthat",0x220B}, {"summation",0x2211}, {"tau",0x03C4}, {"tbar",0x0167},
+    {"tcaron",0x0165}, {"tcedilla",0x0163}, {"tcommaaccent",0x021B}, {"therefore",0x2234}, {"theta",0x03B8},
+    {"theta1",0x03D1}, {"thorn",0x00FE}, {"three",0x0033}, {"threequarters",0x00BE}, {"threesuperior",0x00B3},
+    {"tilde",0x02DC}, {"trademark",0x2122}, {"two",0x0032}, {"twodotenleader",0x2025}, {"twosuperior",0x00B2},
+    {"uacute",0x00FA}, {"ubreve",0x016D}, {"ucircumflex",0x00FB}, {"udieresis",0x00FC}, {"ugrave",0x00F9},
+    {"uhungarumlaut",0x0171}, {"umacron",0x016B}, {"underscore",0x005F}, {"union",0x222A}, {"universal",0x2200},
+    {"uogonek",0x0173}, {"upsilon",0x03C5}, {"uring",0x016F}, {"utilde",0x0169}, {"wcircumflex",0x0175},
+    {"weierstrass",0x2118}, {"xi",0x03BE}, {"yacute",0x00FD}, {"ycircumflex",0x0177}, {"ydieresis",0x00FF},
+    {"yen",0x00A5}, {"zacute",0x017A}, {"zcaron",0x017E}, {"zdotaccent",0x017C}, {"zero",0x0030},
+    {"zeta",0x03B6},
+};
+
+static int agl_cmp(const void *clave, const void *elem) {
+    return strcmp((const char *)clave, ((const AglEntrada *)elem)->nombre);
+}
+
+static int hex_may_val(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+int nombre_glifo_a_unicode(const char *nombre) {
+    if (!nombre || !nombre[0]) return -1;
+    char buf[64];
+    const char *punto = strchr(nombre, '.');
+    if (punto && punto != nombre) {
+        size_t len = (size_t)(punto - nombre);
+        if (len >= sizeof buf) return -1;
+        memcpy(buf, nombre, len);
+        buf[len] = '\0';
+        nombre = buf;
+    }
+    size_t len = strlen(nombre);
+    if (len == 1 && (unsigned char)nombre[0] >= 0x21 && (unsigned char)nombre[0] <= 0x7E)
+        return (unsigned char)nombre[0];
+    const AglEntrada *e = (const AglEntrada *)bsearch(
+        nombre, agl_tabla, sizeof agl_tabla / sizeof agl_tabla[0], sizeof agl_tabla[0], agl_cmp);
+    if (e) return e->uni;
+    // Formas estándar uniXXXX y uXXXX..uXXXXXX (mayúsculas hexadecimales).
+    if (len == 7 && memcmp(nombre, "uni", 3) == 0) {
+        uint32_t v = 0;
+        for (int i = 3; i < 7; i++) {
+            int d = hex_may_val(nombre[i]);
+            if (d < 0) return -1;
+            v = (v << 4) | (uint32_t)d;
+        }
+        return (v > 0 && (v < 0xD800u || v > 0xDFFFu)) ? (int)v : -1;
+    }
+    if (nombre[0] == 'u' && len >= 5 && len <= 7) {
+        uint32_t v = 0;
+        for (size_t i = 1; i < len; i++) {
+            int d = hex_may_val(nombre[i]);
+            if (d < 0) return -1;
+            v = (v << 4) | (uint32_t)d;
+        }
+        return (v > 0 && v <= 0x10FFFFu && (v < 0xD800u || v > 0xDFFFu)) ? (int)v : -1;
+    }
+    return -1;
+}
+
 // ------------------------------------------------------------------ API
 
-Fuente *fuente_ttf(const uint8_t *datos, size_t n) {
+static Fuente *fuente_ttf_estilo(const uint8_t *datos, size_t n, int cara, int estilo_buscado) {
     if (!datos || n < 12) return NULL;
     Fuente *f = (Fuente *)calloc(1, sizeof *f);
     if (!f) return NULL;
     f->datos = datos;
     f->n = n;
     f->tipo = TIPO_TTF;
-    if (ttf_carga_tablas(f) != 0 || ttf_prepara(f) != 0) {
+    if (ttf_carga_tablas(f, cara, estilo_buscado) != 0 || ttf_prepara(f) != 0) {
         fuente_libre(f);
         return NULL;
     }
     return f;
+}
+
+Fuente *fuente_ttf(const uint8_t *datos, size_t n) {
+    return fuente_ttf_estilo(datos, n, 0, -1);
+}
+
+Fuente *fuente_ttf_cara(const uint8_t *datos, size_t n, int cara) {
+    if (cara < 0) return NULL;
+    return fuente_ttf_estilo(datos, n, cara, -1);
+}
+
+void fuente_establecer_simbolica(Fuente *f, int es_simbolica) {
+    if (!f) return;
+    int nuevo = es_simbolica ? 1 : 0;
+    if (f->simbolica == nuevo) return;
+    f->simbolica = nuevo;
+    for (unsigned k = 0; k < CACHE_ENTRADAS; k++) cache_expulsa(f, k);
+}
+
+int fuente_glifo_por_cod_simbolico(Fuente *f, int codigo) {
+    if (!f || f->tipo != TIPO_TTF || codigo < 0) return 0;
+    if (f->cmap_sym) return ttf_glifo_simbolico(f, codigo);
+    return ttf_glifo_por_unicode(f, codigo);
 }
 
 Fuente *fuente_cff(const uint8_t *datos, size_t n) {
@@ -3062,15 +3413,17 @@ int fuente_glifo_nombre(Fuente *f, const char *nombre, RutaGlifo *salida, Rect *
     int gid = 0;
     if (f->tipo == TIPO_TYPE1) {
         gid = t1_gid_nombre(f, nombre, 0);
-        if (gid < 1) {
-            if (salida) glifo_inicia(salida);
-            if (caja) *caja = rect_vacio();
-            return 0;
-        }
     } else {
         gid = cff_gid_por_nombre(f, nombre);
     }
-    return fuente_glifo_gid(f, gid, salida, caja);
+    if (gid > 0) return fuente_glifo_gid(f, gid, salida, caja);
+    if (f->tipo == TIPO_TTF || f->tipo == TIPO_ESTANDAR14) {
+        int u = nombre_glifo_a_unicode(nombre);
+        if (u > 0) return fuente_glifo(f, u, salida, caja);
+    }
+    if (salida) glifo_inicia(salida);
+    if (caja) *caja = rect_vacio();
+    return 0;
 }
 
 int fuente_glifo_tam(Fuente *f, int unicode, double tam, RutaGlifo *salida, Rect *caja) {

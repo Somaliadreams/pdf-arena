@@ -1920,6 +1920,7 @@ def parientes_js():
 
 # Cabeceras de Cloudflare Pages (docs/_headers). Las imágenes llevan en el nombre la huella de su origen y las fuentes no
 # cambian: se guardan un año. Lo demás se vuelve a validar en cada visita (con ETag: no se baja si no ha cambiado).
+# Eso último ya lo hace Cloudflare por su cuenta: puesto en /*, lo juntaría con lo de /img/* en vez de sustituirlo.
 CABECERAS = """# Generado por `python3 medir/arena.py paginas`: no editar a mano.
 /*
   X-Content-Type-Options: nosniff
@@ -1927,7 +1928,6 @@ CABECERAS = """# Generado por `python3 medir/arena.py paginas`: no editar a mano
   X-Frame-Options: SAMEORIGIN
   Permissions-Policy: camera=(), microphone=(), geolocation=()
   Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'none'; object-src 'none'
-  Cache-Control: public, max-age=0, must-revalidate
 /img/*
   Cache-Control: public, max-age=31536000, immutable
 /fuentes/*

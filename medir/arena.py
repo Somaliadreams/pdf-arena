@@ -110,8 +110,8 @@ READER_CORE_TAG = 'v0.5.1'
 COTAPDF_TAG = 'v0.1.9'
 # Commit de Corchete que se clona y compila (ver compilar).
 CORCHETE_COMMIT = '32e2a783187656dea68168e7516bc4b165aefd41'
-# Etiqueta de Solstice que se compila (ver compilar), commit 6ae5623.
-SOLSTICE_TAG = 'v0.2.7'
+# Etiqueta de Solstice que se compila (ver compilar), commit 32ec947.
+SOLSTICE_TAG = 'v0.2.8'
 # Commit de Colibrí 1.2.2 que se compila (ver compilar); su binario `colibri-arena` ya es el adaptador.
 COLIBRI_COMMIT = '5025e3df3e21958245e183e1decd42b0b361fd6507b7a60a523b06ce68a6de10'
 # Etiqueta de Fiuu-Boom que se compila (ver compilar).

@@ -282,7 +282,7 @@ window.ARENA_INTERACTIVIDAD = {
   },
   {
    "id": "corchete",
-   "nombre": "Corchete 0.14",
+   "nombre": "Corchete 0.19",
    "nota": "lector en Brainfuck con marcas propias, traducido a C",
    "autor": "Gmarcoel",
    "emoji": null
@@ -1947,28 +1947,28 @@ window.ARENA_INTERACTIVIDAD = {
    "dibujo": {}
   },
   "corchete": {
-   "inter": 0.0001,
+   "inter": 0.0834,
    "ms": {
-    "pasar": 117.13,
-    "abrir": null,
+    "pasar": 95.93,
+    "abrir": 92.93,
     "ampliar": null,
-    "scroll": 119.28,
-    "salto": 121.56,
-    "zoom": 1911.91,
+    "scroll": 63.62,
+    "salto": 65.82,
+    "zoom": null,
     "gigante": null
    },
    "p90": {
-    "pasar": 124.2,
-    "abrir": null,
+    "pasar": 503.71,
+    "abrir": 245.89,
     "ampliar": null
    },
    "malas": {
     "pasar": [
-     572,
+     47,
      575
     ],
     "abrir": [
-     57,
+     5,
      57
     ],
     "ampliar": [
@@ -1977,35 +1977,22 @@ window.ARENA_INTERACTIVIDAD = {
     ]
    },
    "notas": {
-    "pasar": 0.0003,
-    "abrir": 0.0,
+    "pasar": 0.1109,
+    "abrir": 0.1112,
     "ampliar": 0.0,
     "scroll": 0.0,
-    "salto": 0.0,
+    "salto": 0.446,
     "zoom": 0.0,
     "gigante": 0.0
    },
-   "abrir": 26.68,
-   "zoom1000": 120.29,
+   "abrir": 4.97,
+   "zoom1000": 65.82,
    "estados": {
     "scroll": "ok",
     "zoom": "ok",
     "gigante": "cuelgue"
    },
-   "dibujo": {
-    "salto": {
-     "pagina": 1,
-     "dif": null
-    },
-    "scroll": {
-     "pagina": 2,
-     "dif": null
-    },
-    "zoom": {
-     "pagina": 1,
-     "dif": null
-    }
-   }
+   "dibujo": {}
   },
   "thorpedf": {
    "inter": 0.0708,

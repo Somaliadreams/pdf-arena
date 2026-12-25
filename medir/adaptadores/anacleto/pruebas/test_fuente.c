@@ -469,17 +469,21 @@ static void prueba_cff_type1_gid(void) {
     Fuente *f = fuente_type1(t1, n);
     comprueba(f != NULL, "carga Type1 mínima");
     if (!f) return;
-    comprueba(fuente_avance_gid(f, 1) == 1.0, "avance Type1");
+    casi_igual(fuente_avance_gid(f, 1), 0.7, 1e-9, "avance Type1 real desde hsbw");
+    casi_igual(fuente_avance(f, 'A'), 0.7, 1e-9, "avance Type1 por unicode (no Helvetica)");
 
-    RutaGlifo g, g2;
-    Rect caja = rect_vacio(), caja2 = rect_vacio();
+    RutaGlifo g, g2, g3;
+    Rect caja = rect_vacio(), caja2 = rect_vacio(), caja3 = rect_vacio();
     comprueba(fuente_glifo_gid(f, 1, &g, &caja) == 1, "Type1 GID 1");
     comprueba(!rect_vacio_p(caja), "caja Type1 GID 1");
     comprueba(caja.x1 > 0 && caja.x1 < 1.5 && caja.y1 > 0 && caja.y1 < 1.5, "caja Type1 en em");
     comprueba(fuente_glifo_nombre(f, "A", &g2, &caja2) == 1, "Type1 por nombre A");
     comprueba(misma_ruta(&g, &g2), "nombre A coincide con GID");
+    comprueba(fuente_glifo(f, 'A', &g3, &caja3) == 1, "Type1 fuente_glifo('A')");
+    comprueba(misma_ruta(&g, &g3), "fuente_glifo('A') coincide con GID");
     glifo_libre(&g);
     glifo_libre(&g2);
+    glifo_libre(&g3);
     comprueba(fuente_glifo_gid(f, 0, &g, &caja) == 0, "GID 0 rechazado");
     comprueba(fuente_glifo_nombre(f, "NoExiste", &g, &caja) == 0, "nombre ausente");
     fuente_libre(f);
@@ -833,6 +837,334 @@ static void prueba_cff_seac(void) {
     fuente_libre(f);
 }
 
+// CFF no-CID con Private DICT (defaultWidthX=500, nominalWidthX=350),
+// un glifo con ancho explícito (350+70=420) y otro con default (500).
+static void prueba_cff_anchos_y_unicode(void) {
+    uint8_t cff[512];
+    memset(cff, 0, sizeof cff);
+    cff[0] = 1; cff[1] = 0; cff[2] = 4; cff[3] = 1;
+    size_t pos = 4;
+    const uint8_t name_obj[] = "W";
+    const uint8_t *names[] = {name_obj};
+    size_t nlens[] = {1};
+    pos += pon_cff_index(cff + pos, names, nlens, 1);
+
+    // Top DICT: charset (op 15, i16), CharStrings (op 17, i16), Private size+off (op 18, i16 i16)
+    size_t top_pos = pos;
+    uint8_t top[16] = {28, 0, 0, 15, 28, 0, 0, 17, 28, 0, 0, 28, 0, 0, 18};
+    const uint8_t *tops[] = {top};
+    size_t tlens[] = {15};
+    pos += pon_cff_index(cff + pos, tops, tlens, 1);
+
+    pos += pon_cff_index(cff + pos, NULL, NULL, 0);  // String INDEX
+    pos += pon_cff_index(cff + pos, NULL, NULL, 0);  // Global Subr INDEX
+
+    // Charset fmt 0: GID1='A' (34), GID2='B' (35), GID3='quoteright' (8)
+    size_t charset_off = pos;
+    cff[pos++] = 0;
+    pon_u16b(cff + pos, 34); pos += 2;
+    pon_u16b(cff + pos, 35); pos += 2;
+    pon_u16b(cff + pos, 8); pos += 2;
+
+    static const uint8_t cs_nd[] = {14};
+    // A: width=70 (209), 0 0 rmoveto 200 0 rlineto 0 200 rlineto -200 0 rlineto endchar
+    static const uint8_t cs_a[] = {209, 139, 139, 21, 247, 92, 139, 5, 139, 247, 92, 5, 251, 92, 139, 5, 14};
+    // B: sin ancho -> defaultWidthX=500; 0 0 rmoveto 150 0 rlineto 0 150 rlineto -150 0 rlineto endchar
+    static const uint8_t cs_b[] = {139, 139, 21, 247, 42, 139, 5, 139, 247, 42, 5, 251, 42, 139, 5, 14};
+    // quoteright: width=-50 (89) -> 350-50=300; 0 0 rmoveto 40 0 rlineto 0 80 rlineto -40 0 rlineto endchar
+    static const uint8_t cs_q[] = {89, 139, 139, 21, 179, 139, 5, 139, 219, 5, 99, 139, 5, 14};
+    const uint8_t *css[] = {cs_nd, cs_a, cs_b, cs_q};
+    size_t cslens[] = {sizeof cs_nd, sizeof cs_a, sizeof cs_b, sizeof cs_q};
+    size_t cs_off = pos;
+    pos += pon_cff_index(cff + pos, css, cslens, 4);
+
+    // Private DICT: defaultWidthX=500 (op 20), nominalWidthX=350 (op 21)
+    size_t priv_off = pos;
+    static const uint8_t priv[] = {248, 136, 20, 247, 242, 21};
+    memcpy(cff + pos, priv, sizeof priv);
+    pos += sizeof priv;
+
+    // Parchea Top DICT (cabecera INDEX de 1 objeto = 5 bytes)
+    pon_u16b(cff + top_pos + 6, (uint16_t)charset_off);
+    pon_u16b(cff + top_pos + 10, (uint16_t)cs_off);
+    pon_u16b(cff + top_pos + 14, (uint16_t)sizeof priv);
+    pon_u16b(cff + top_pos + 17, (uint16_t)priv_off);
+
+    Fuente *f = fuente_cff(cff, pos);
+    comprueba(f != NULL, "CFF con Private DICT");
+    if (!f) return;
+    comprueba(fuente_es_cff_cid(f) == 0, "CFF no es CID");
+    casi_igual(fuente_avance(f, 'A'), 0.42, 1e-9, "CFF ancho real A (nominal+70)");
+    casi_igual(fuente_avance(f, 'B'), 0.50, 1e-9, "CFF ancho real B (default)");
+    casi_igual(fuente_avance(f, 0x2019), 0.30, 1e-9, "CFF ancho real quoteright (nominal-50)");
+    casi_igual(fuente_avance(f, 'Z'), 0.0, 1e-9, "CFF glifo ausente Z -> 0");
+
+    RutaGlifo g;
+    Rect c = rect_vacio();
+    comprueba(fuente_glifo(f, 'A', &g, &c) == 1, "CFF fuente_glifo('A')");
+    casi_igual(c.x1, 0.2, 1e-6, "CFF caja A x1");
+    glifo_libre(&g);
+    comprueba(fuente_glifo(f, 0x2019, &g, &c) == 1, "CFF fuente_glifo(U+2019)");
+    casi_igual(c.y1, 0.08, 1e-6, "CFF caja quoteright y1");
+    glifo_libre(&g);
+    fuente_libre(f);
+}
+
+// CID-keyed CFF con 2 FDs, FDSelect fmt 3 y local Subrs por FD.
+static void prueba_cff_cid(void) {
+    uint8_t cff[1024];
+    memset(cff, 0, sizeof cff);
+    cff[0] = 1; cff[1] = 0; cff[2] = 4; cff[3] = 1;
+    size_t pos = 4;
+    const uint8_t name_obj[] = "C";
+    const uint8_t *names[] = {name_obj};
+    size_t nlens[] = {1};
+    pos += pon_cff_index(cff + pos, names, nlens, 1);
+
+    // Top DICT: ROS (391 392 0 12 30), charset (15), CharStrings (17), FDSelect (12 37), FDArray (12 36)
+    size_t top_pos = pos;
+    uint8_t top[28] = {
+        28, 1, 135, 28, 1, 136, 139, 12, 30,  // ROS (391, 392, 0)
+        28, 0, 0, 15,                          // charset
+        28, 0, 0, 17,                          // CharStrings
+        28, 0, 0, 12, 37,                      // FDSelect
+        28, 0, 0, 12, 36,                      // FDArray
+    };
+    const uint8_t *tops[] = {top};
+    size_t tlens[] = {27};
+    pos += pon_cff_index(cff + pos, tops, tlens, 1);
+
+    // String INDEX: "Adobe", "Identity"
+    const uint8_t s0[] = "Adobe", s1[] = "Identity";
+    const uint8_t *strs[] = {s0, s1};
+    size_t slens[] = {5, 8};
+    pos += pon_cff_index(cff + pos, strs, slens, 2);
+    pos += pon_cff_index(cff + pos, NULL, NULL, 0);  // Global Subr INDEX
+
+    // Charset fmt 0: GID1=CID 10, GID2=CID 500
+    size_t charset_off = pos;
+    cff[pos++] = 0;
+    pon_u16b(cff + pos, 10); pos += 2;
+    pon_u16b(cff + pos, 500); pos += 2;
+
+    // FDSelect fmt 3: [0..2) -> FD0, [2..3) -> FD1
+    size_t fdsel_off = pos;
+    cff[pos++] = 3;
+    pon_u16b(cff + pos, 2); pos += 2;
+    pon_u16b(cff + pos, 0); pos += 2; cff[pos++] = 0;
+    pon_u16b(cff + pos, 2); pos += 2; cff[pos++] = 1;
+    pon_u16b(cff + pos, 3); pos += 2;
+
+    // CharStrings: GID0=.notdef, GID1 (FD0) llama subr -107 (0), GID2 (FD1) llama subr -107 (0)
+    static const uint8_t cs_nd[] = {14};
+    // GID1: width delta=50 (189) -> nominal0(400)+50=450; 0 0 rmoveto; -107 callsubr; endchar
+    static const uint8_t cs_g1[] = {189, 139, 139, 21, 32, 10, 14};
+    // GID2: sin width -> default1=1000; 0 0 rmoveto; -107 callsubr; endchar
+    static const uint8_t cs_g2[] = {139, 139, 21, 32, 10, 14};
+    const uint8_t *css[] = {cs_nd, cs_g1, cs_g2};
+    size_t cslens[] = {sizeof cs_nd, sizeof cs_g1, sizeof cs_g2};
+    size_t cs_off = pos;
+    pos += pon_cff_index(cff + pos, css, cslens, 3);
+
+    // Local subr FD0: cuadrado 200x200; Local subr FD1: cuadrado 400x400 (en FontMatrix 0.0005 -> 0.2!)
+    static const uint8_t subr0[] = {247, 92, 139, 5, 139, 247, 92, 5, 251, 92, 139, 5, 11};
+    static const uint8_t subr1[] = {248, 36, 139, 5, 139, 248, 36, 5, 252, 36, 139, 5, 11};
+
+    // Private FD0: default=600, nominal=400, Subrs offset=10 (justo detrás)
+    size_t priv0_off = pos;
+    static const uint8_t priv0_hdr[] = {248, 236, 20, 248, 36, 21, 149, 19};  // 600, 400, 10 (149)
+    memcpy(cff + pos, priv0_hdr, sizeof priv0_hdr);
+    pos += sizeof priv0_hdr;
+    cff[priv0_off + 6] = (uint8_t)(sizeof priv0_hdr + 139);
+    const uint8_t *s0s[] = {subr0};
+    size_t s0l[] = {sizeof subr0};
+    pos += pon_cff_index(cff + pos, s0s, s0l, 1);
+
+    // Private FD1: default=1000, nominal=0, Subrs offset
+    size_t priv1_off = pos;
+    static const uint8_t priv1_hdr[] = {250, 124, 20, 145, 19};  // 1000, off
+    memcpy(cff + pos, priv1_hdr, sizeof priv1_hdr);
+    pos += sizeof priv1_hdr;
+    cff[priv1_off + 3] = (uint8_t)(sizeof priv1_hdr + 139);
+    const uint8_t *s1s[] = {subr1};
+    size_t s1l[] = {sizeof subr1};
+    pos += pon_cff_index(cff + pos, s1s, s1l, 1);
+
+    // FDArray: FD0 (sin FontMatrix -> 0.001), FD1 (FontMatrix [0.0005 0 0 0.0005 0 0])
+    uint8_t fd0[8] = {28, 0, (uint8_t)(sizeof priv0_hdr), 28, (uint8_t)(priv0_off >> 8),
+                      (uint8_t)priv0_off, 18};
+    // 0.0005 en nibble real CFF: 0x0A, 0x00, 0x05, 0xFF -> 30 0x0A 0x00 0x05 0xFF
+    uint8_t fd1[16] = {
+        30, 0x0A, 0x00, 0x05, 0xFF, 139, 139, 139, 139, 139, 12, 7,
+        28, 0, (uint8_t)(sizeof priv1_hdr), 28,
+    };
+    uint8_t fd1_full[20];
+    memcpy(fd1_full, fd1, 16);
+    fd1_full[16] = (uint8_t)(priv1_off >> 8);
+    fd1_full[17] = (uint8_t)priv1_off;
+    fd1_full[18] = 18;
+    const uint8_t *fds[] = {fd0, fd1_full};
+    size_t fdlens[] = {7, 19};
+    size_t fda_off = pos;
+    pos += pon_cff_index(cff + pos, fds, fdlens, 2);
+
+    // Parchea Top DICT (cabecera INDEX de 1 objeto = 5 bytes)
+    pon_u16b(cff + top_pos + 5 + 10, (uint16_t)charset_off);
+    pon_u16b(cff + top_pos + 5 + 14, (uint16_t)cs_off);
+    pon_u16b(cff + top_pos + 5 + 18, (uint16_t)fdsel_off);
+    pon_u16b(cff + top_pos + 5 + 23, (uint16_t)fda_off);
+
+    Fuente *f = fuente_cff(cff, pos);
+    comprueba(f != NULL, "CFF CID-keyed carga");
+    if (!f) return;
+    comprueba(fuente_es_cff_cid(f) == 1, "fuente_es_cff_cid == 1");
+    casi_igual(fuente_avance_cid(f, 10), 0.45, 1e-9, "CID 10 ancho FD0 (400+50)*0.001");
+    casi_igual(fuente_avance_cid(f, 500), 0.50, 1e-9, "CID 500 ancho FD1 1000*0.0005");
+    casi_igual(fuente_avance_cid(f, 999), 0.0, 1e-9, "CID ausente -> 0");
+
+    RutaGlifo g;
+    Rect c = rect_vacio();
+    comprueba(fuente_glifo_cid(f, 10, &g, &c) == 1, "CID 10 dibuja vía subr FD0");
+    casi_igual(c.x1, 0.2, 1e-6, "CID 10 caja x1");
+    glifo_libre(&g);
+    comprueba(fuente_glifo_cid(f, 500, &g, &c) == 1, "CID 500 dibuja vía subr FD1");
+    casi_igual(c.x1, 0.2, 1e-6, "CID 500 caja x1 (400 * 0.0005)");
+    glifo_libre(&g);
+    comprueba(fuente_glifo_cid(f, 999, &g, &c) == 0, "CID ausente no dibuja");
+    fuente_libre(f);
+}
+
+// TTF con post v2.0 (sin cmap) y TTF con cmap (1,0) MacRoman formato 6 y formato 0.
+static void prueba_post_y_macroman_cmap(void) {
+    uint8_t head[54], hhea[36], maxp[6], hmtx[12], glyf[48], loca[8];
+    memset(head, 0, sizeof head);
+    pon_u16b(head + 18, 1000);
+    memset(hhea, 0, sizeof hhea);
+    pon_u16b(hhea + 4, 800);
+    pon_u16b(hhea + 6, (uint16_t)(int16_t)-200);
+    pon_u16b(hhea + 34, 3);
+    memset(maxp, 0, sizeof maxp);
+    pon_u16b(maxp + 4, 3);
+    memset(hmtx, 0, sizeof hmtx);
+    pon_u16b(hmtx + 0, 500);
+    pon_u16b(hmtx + 4, 600);
+    pon_u16b(hmtx + 8, 900);
+    memset(glyf, 0, sizeof glyf);
+    pon_u16b(glyf + 0, 1);
+    pon_u16b(glyf + 10, 3);
+    glyf[14] = 0x01 | 0x10 | 0x20;
+    glyf[15] = 0x01 | 0x02 | 0x10 | 0x20;
+    glyf[16] = 0x01 | 0x04 | 0x10 | 0x20;
+    glyf[17] = 0x01 | 0x02 | 0x20;
+    glyf[18] = 200; glyf[19] = 200; glyf[20] = 200;
+    memcpy(glyf + 24, glyf, 24);
+    glyf[24 + 18] = 250; glyf[24 + 19] = 250; glyf[24 + 20] = 250;
+    pon_u16b(loca + 0, 0);
+    pon_u16b(loca + 2, 0);
+    pon_u16b(loca + 4, 12);
+    pon_u16b(loca + 6, 24);
+
+    // 1. TTF sin cmap con post v2.0: GID1 = mac[183] ('quoteright' -> U+2019), GID2 = custom "uni00E9"
+    uint8_t post[64];
+    memset(post, 0, sizeof post);
+    pon_u32b(post + 0, 0x00020000u);
+    pon_u16b(post + 32, 3);
+    pon_u16b(post + 34, 0);    // .notdef
+    pon_u16b(post + 36, 183);  // quoteright
+    pon_u16b(post + 38, 258);  // custom[0]
+    post[40] = 7;
+    memcpy(post + 41, "uni00E9", 7);
+
+    TabSint tabs_post[7] = {
+        {"glyf", glyf, 48}, {"head", head, sizeof head}, {"hhea", hhea, sizeof hhea},
+        {"hmtx", hmtx, sizeof hmtx}, {"loca", loca, sizeof loca}, {"maxp", maxp, sizeof maxp},
+        {"post", post, 48},
+    };
+    uint8_t buf[1024];
+    size_t n = arma_sfnt(buf, tabs_post, 7);
+    Fuente *f = fuente_ttf(buf, n);
+    comprueba(f != NULL, "TTF sin cmap con post v2.0");
+    if (f) {
+        RutaGlifo g;
+        Rect c = rect_vacio();
+        comprueba(fuente_glifo(f, 0x2019, &g, &c) == 1, "post v2.0 quoteright U+2019");
+        casi_igual(c.x1, 0.2, 1e-6, "post v2.0 GID 1 caja");
+        glifo_libre(&g);
+        comprueba(fuente_glifo(f, 0x00E9, &g, &c) == 1, "post v2.0 custom uni00E9");
+        casi_igual(c.x1, 0.25, 1e-6, "post v2.0 GID 2 caja");
+        glifo_libre(&g);
+        comprueba(fuente_glifo_nombre(f, "quoteright", &g, &c) == 1, "post v2.0 por nombre");
+        casi_igual(c.x1, 0.2, 1e-6, "post v2.0 por nombre caja");
+        glifo_libre(&g);
+        fuente_libre(f);
+    }
+
+    // 2. TTF con solo cmap (1, 0) formato 6: 'A' (65) -> GID1, MacRoman 0xDE (fi = U+FB01) -> GID2
+    uint8_t cmap6[360];
+    memset(cmap6, 0, sizeof cmap6);
+    pon_u16b(cmap6 + 2, 1);
+    pon_u16b(cmap6 + 4, 1);  // pid = 1 (Mac)
+    pon_u16b(cmap6 + 6, 0);  // eid = 0 (Roman)
+    pon_u32b(cmap6 + 8, 12);
+    uint16_t first = 65, count = 0xDE - 65 + 1;
+    pon_u16b(cmap6 + 12, 6);
+    pon_u16b(cmap6 + 14, (uint16_t)(10 + count * 2));
+    pon_u16b(cmap6 + 18, first);
+    pon_u16b(cmap6 + 20, count);
+    pon_u16b(cmap6 + 22, 1);                        // 'A' -> GID 1
+    pon_u16b(cmap6 + 22 + (0xDE - first) * 2, 2);   // 0xDE (fi) -> GID 2
+    TabSint tabs_c6[7] = {
+        {"cmap", cmap6, 12 + 10 + (size_t)count * 2},
+        {"glyf", glyf, 48}, {"head", head, sizeof head}, {"hhea", hhea, sizeof hhea},
+        {"hmtx", hmtx, sizeof hmtx}, {"loca", loca, sizeof loca}, {"maxp", maxp, sizeof maxp},
+    };
+    n = arma_sfnt(buf, tabs_c6, 7);
+    f = fuente_ttf(buf, n);
+    comprueba(f != NULL, "TTF con cmap (1,0) fmt 6");
+    if (f) {
+        RutaGlifo g;
+        Rect c = rect_vacio();
+        comprueba(fuente_glifo(f, 'A', &g, &c) == 1, "cmap (1,0) fmt 6 'A'");
+        casi_igual(c.x1, 0.2, 1e-6, "cmap (1,0) fmt 6 GID 1");
+        glifo_libre(&g);
+        comprueba(fuente_glifo(f, 0xFB01, &g, &c) == 1, "cmap (1,0) fmt 6 fi U+FB01");
+        casi_igual(c.x1, 0.25, 1e-6, "cmap (1,0) fmt 6 GID 2");
+        glifo_libre(&g);
+        fuente_libre(f);
+    }
+
+    // 3. TTF con solo cmap (1, 0) formato 0
+    uint8_t cmap0[274];
+    memset(cmap0, 0, sizeof cmap0);
+    pon_u16b(cmap0 + 2, 1);
+    pon_u16b(cmap0 + 4, 1);
+    pon_u16b(cmap0 + 6, 0);
+    pon_u32b(cmap0 + 8, 12);
+    pon_u16b(cmap0 + 12, 0);
+    pon_u16b(cmap0 + 14, 262);
+    cmap0[18 + 'A'] = 1;
+    cmap0[18 + 0xDE] = 2;
+    TabSint tabs_c0[7] = {
+        {"cmap", cmap0, sizeof cmap0},
+        {"glyf", glyf, 48}, {"head", head, sizeof head}, {"hhea", hhea, sizeof hhea},
+        {"hmtx", hmtx, sizeof hmtx}, {"loca", loca, sizeof loca}, {"maxp", maxp, sizeof maxp},
+    };
+    n = arma_sfnt(buf, tabs_c0, 7);
+    f = fuente_ttf(buf, n);
+    comprueba(f != NULL, "TTF con cmap (1,0) fmt 0");
+    if (f) {
+        RutaGlifo g;
+        Rect c = rect_vacio();
+        comprueba(fuente_glifo(f, 'A', &g, &c) == 1, "cmap (1,0) fmt 0 'A'");
+        casi_igual(c.x1, 0.2, 1e-6, "cmap (1,0) fmt 0 GID 1");
+        glifo_libre(&g);
+        comprueba(fuente_glifo(f, 0xFB01, &g, &c) == 1, "cmap (1,0) fmt 0 fi U+FB01");
+        casi_igual(c.x1, 0.25, 1e-6, "cmap (1,0) fmt 0 GID 2");
+        glifo_libre(&g);
+        fuente_libre(f);
+    }
+}
+
 static void prueba_agl_y_ttc(void) {
     comprueba(nombre_glifo_a_unicode("aacute") == 0x00E1, "AGL aacute");
     comprueba(nombre_glifo_a_unicode("Alpha") == 0x0391, "AGL Alpha");
@@ -924,6 +1256,9 @@ int main(void) {
     prueba_cff_type1_gid();
     prueba_simbolica_y_sin_cmap();
     prueba_cff_seac();
+    prueba_cff_anchos_y_unicode();
+    prueba_cff_cid();
+    prueba_post_y_macroman_cmap();
     prueba_agl_y_ttc();
     prueba_incrustada();
     if (fallos) {

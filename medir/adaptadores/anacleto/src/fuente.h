@@ -86,6 +86,12 @@ int fuente_glifo_gid(Fuente *f, int gid, RutaGlifo *salida, Rect *caja);
 double fuente_avance_gid(Fuente *f, int gid);
 int fuente_glifo_nombre(Fuente *f, const char *nombre, RutaGlifo *salida, Rect *caja);
 
+// CFF CID-keyed (CIDFontType0C con operador ROS 12 30): mapa CID -> GID vía
+// charset y FDArray/FDSelect (formatos 0 y 3).
+int fuente_es_cff_cid(const Fuente *f);
+int fuente_glifo_cid(Fuente *f, int cid, RutaGlifo *salida, Rect *caja);
+double fuente_avance_cid(Fuente *f, int cid);
+
 // Crea una de las 14 fuentes estándar de PDF por su nombre base ("Helvetica",
 // "Times-Bold", "Courier-Oblique", "Symbol", "ZapfDingbats"...). El nombre puede
 // llevar prefijo de subconjunto ("ABCDEF+Helvetica"): se busca la familia dentro

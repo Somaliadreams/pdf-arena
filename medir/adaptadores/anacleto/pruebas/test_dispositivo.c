@@ -709,6 +709,86 @@ static void prueba_fondo_inglete_smask_knockout(void) {
     if (lzh) lienzo_libre(lzh);
 }
 
+static void prueba_wt25b_regresiones(void) {
+    // 1. Tr 1 usa color_trazo y grosor_trazo (no color de relleno).
+    {
+        Buf b = {0};
+        const char *cont =
+            "1 0 0 rg 0 1 0 RG 2 w 1 j "
+            "BT /F1 40 Tf 1 Tr 10 30 Td (A) Tj ET";
+        const char *extras[] = {"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"};
+        pdf_con_objetos(&b, "0 0 80 80", "/Font << /F1 5 0 R >>", cont, extras, 1);
+        Lienzo *lz = renderizar_pdf(&b, 80, 80);
+        free(b.p);
+        COMPROBAR(lz != NULL, "wt25b tr1: lienzo");
+        if (lz) {
+            const uint8_t *px = lienzo_datos_const(lz);
+            int verdes = 0, rojos = 0;
+            for (int i = 0; i < 80 * 80; i++) {
+                if (px[i * 4 + 1] > 180 && px[i * 4 + 0] < 80) verdes++;
+                if (px[i * 4 + 0] > 180 && px[i * 4 + 1] < 80) rojos++;
+            }
+            COMPROBAR(verdes > 20 && rojos == 0, "wt25b tr1: v=%d r=%d", verdes, rojos);
+            lienzo_libre(lz);
+        }
+    }
+
+    // 2. Form con /Group /I true que hereda color: no reutiliza textura de otro color.
+    {
+        Buf b = {0};
+        const char *f_body = "0 0 30 30 re f";
+        char f_obj[256];
+        snprintf(f_obj, sizeof f_obj,
+                 "<< /Type /XObject /Subtype /Form /BBox [0 0 30 30] "
+                 "/Group << /S /Transparency /CS /DeviceRGB /I true >> "
+                 "/Length %zu >>\nstream\n%s\nendstream",
+                 strlen(f_body), f_body);
+        const char *extras[] = {f_obj};
+        const char *cont =
+            "q 1 0 0 rg 1 0 0 1 5 5 cm /Fm Do Q "
+            "q 0 0 1 rg 1 0 0 1 45 5 cm /Fm Do Q";
+        pdf_con_objetos(&b, "0 0 80 40", "/XObject << /Fm 5 0 R >>", cont, extras, 1);
+        Lienzo *lz = renderizar_pdf(&b, 80, 40);
+        free(b.p);
+        COMPROBAR(lz != NULL, "wt25b heredado: lienzo");
+        if (lz) {
+            const uint8_t *px = lienzo_datos_const(lz);
+            const uint8_t *p1 = px + ((size_t)20 * 80 + 20) * 4;
+            const uint8_t *p2 = px + ((size_t)20 * 80 + 60) * 4;
+            COMPROBAR(p1[0] > 240 && p1[2] < 10, "wt25b heredado rojo: %d %d %d", p1[0], p1[1], p1[2]);
+            COMPROBAR(p2[2] > 240 && p2[0] < 10, "wt25b heredado azul: %d %d %d", p2[0], p2[1], p2[2]);
+            lienzo_libre(lz);
+        }
+    }
+
+    // 3. Rectángulo rotado dentro de Form /I true sin_rotar no infla a su BBox.
+    {
+        Buf b = {0};
+        const char *f_body = "-20 -20 40 40 re f";
+        char f_obj[256];
+        snprintf(f_obj, sizeof f_obj,
+                 "<< /Type /XObject /Subtype /Form /BBox [-30 -30 30 30] "
+                 "/Group << /S /Transparency /CS /DeviceRGB /I true >> "
+                 "/Length %zu >>\nstream\n%s\nendstream",
+                 strlen(f_body), f_body);
+        const char *extras[] = {f_obj};
+        const char *cont = "q 1 0 0 rg 0.7071 0.7071 -0.7071 0.7071 50 50 cm /Fm Do Q";
+        pdf_con_objetos(&b, "0 0 100 100", "/XObject << /Fm 5 0 R >>", cont, extras, 1);
+        Lienzo *lz = renderizar_pdf(&b, 100, 100);
+        free(b.p);
+        COMPROBAR(lz != NULL, "wt25b sin_rotar: lienzo");
+        if (lz) {
+            const uint8_t *px = lienzo_datos_const(lz);
+            int rojos = 0;
+            for (int i = 0; i < 100 * 100; i++)
+                if (px[i * 4 + 0] > 200 && px[i * 4 + 3] > 200) rojos++;
+            // Área real = 40*40 = 1600 px (no la BBox rotada ~3200 px).
+            COMPROBAR(rojos >= 1500 && rojos <= 1700, "wt25b sin_rotar area=%d", rojos);
+            lienzo_libre(lz);
+        }
+    }
+}
+
 int main(void) {
     prueba_conversion();
     prueba_mascara_de_grupo();
@@ -716,6 +796,7 @@ int main(void) {
     prueba_recorte_arbitrario();
     prueba_punto_guion_y_dominio_ancho();
     prueba_fondo_inglete_smask_knockout();
+    prueba_wt25b_regresiones();
     if (fallos) {
         fprintf(stderr, "%d fallo(s)\n", fallos);
         return 1;

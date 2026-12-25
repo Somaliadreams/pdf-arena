@@ -53,6 +53,15 @@ typedef struct {
     int n_textos;
 
     int ultimo_ancho, ultimo_alto, ultimos_componentes, ultimo_bpc;
+    int ultimo_n_filtros;
+    char ultimos_filtros[4][32];
+    Color ultimo_color_trazo;
+    double ultimo_grosor_trazo, ultimo_interletra, ultimo_interpalabra, ultimo_escala_h;
+    int ultimo_extremo_trazo, ultimo_union_trazo;
+    double ultima_inglete_trazo;
+    int ultimo_hay_heredado;
+    Color ultimo_relleno_heredado, ultimo_trazo_heredado;
+    double ultimo_grosor_heredado;
 
     Segmento segmentos[256];
     int n_segmentos;
@@ -124,6 +133,14 @@ static void cb_texto(void *ctx, const Texto *texto, const Clip *clip) {
     g->ultimo_tamano = texto->tamano;
     g->ultima_matriz = texto->matriz;
     g->ultimo_modo_render = texto->modo_render;
+    g->ultimo_color_trazo = texto->color_trazo;
+    g->ultimo_grosor_trazo = texto->grosor_trazo;
+    g->ultimo_extremo_trazo = texto->extremo_trazo;
+    g->ultimo_union_trazo = texto->union_trazo;
+    g->ultima_inglete_trazo = texto->inglete_trazo;
+    g->ultimo_interletra = texto->interletra;
+    g->ultimo_interpalabra = texto->interpalabra;
+    g->ultimo_escala_h = texto->escala_h;
     g->ultimo_texto_n = texto->n < sizeof g->ultimo_texto - 1
                             ? texto->n
                             : sizeof g->ultimo_texto - 1;
@@ -140,6 +157,11 @@ static void cb_imagen(void *ctx, const ImagenPintada *imagen, const Clip *clip) 
     g->ultimo_alto = imagen->alto;
     g->ultimos_componentes = imagen->componentes;
     g->ultimo_bpc = imagen->bpc;
+    g->ultimo_n_filtros = imagen->n_filtros;
+    for (int i = 0; i < imagen->n_filtros && i < 4; i++) {
+        snprintf(g->ultimos_filtros[i], sizeof g->ultimos_filtros[0], "%s",
+                 imagen->filtros[i] ? imagen->filtros[i] : "");
+    }
 }
 
 static void cb_sombreado(void *ctx, const Sombreado *sombreado, const Clip *clip) {
@@ -172,6 +194,12 @@ static void cb_grupo_inicio(void *ctx, const Grupo *grupo) {
         g->knockouts[g->n_grupos] = grupo->knockout;
         g->con_mascara[g->n_grupos] = grupo->mascara != NULL;
         g->n_grupos++;
+    }
+    if (grupo) {
+        g->ultimo_hay_heredado = grupo->hay_estado_heredado;
+        g->ultimo_relleno_heredado = grupo->relleno_heredado;
+        g->ultimo_trazo_heredado = grupo->trazo_heredado;
+        g->ultimo_grosor_heredado = grupo->grosor_heredado;
     }
     g->grupos_abiertos++;
     if (g->grupos_abiertos > g->grupos_max) g->grupos_max = g->grupos_abiertos;
@@ -1042,6 +1070,36 @@ static void prueba_form_cache_pureza(void) {
     pdf_cerrar(doc);
 }
 
+static void prueba_wt25b(void) {
+    // 1. Texto propaga estado de trazo y espaciado (Tc/Tw/Tz).
+    Grabador g;
+    memset(&g, 0, sizeof g);
+    ejecuta(&g,
+            "1 0 0 rg 0 1 0 RG 3.5 w 1 J 2 j 7 M "
+            "BT /F1 20 Tf 1 Tr 1.5 Tc 2.5 Tw 120 Tz (AB) Tj ET",
+            NULL);
+    comprueba(&g, g.n_texto == 1, "wt25b: texto");
+    comprueba(&g, fabs(g.ultimo_color_trazo.g - 1.0) < 1e-4 && g.ultimo_color_trazo.r < 1e-4,
+              "wt25b: color_trazo");
+    comprueba(&g, fabs(g.ultimo_grosor_trazo - 3.5) < 1e-6, "wt25b: grosor_trazo");
+    comprueba(&g, g.ultimo_extremo_trazo == 1 && g.ultimo_union_trazo == 2,
+              "wt25b: extremo/union");
+    comprueba(&g, fabs(g.ultima_inglete_trazo - 7.0) < 1e-6, "wt25b: inglete");
+    comprueba(&g, fabs(g.ultimo_interletra - 1.5) < 1e-6 &&
+                  fabs(g.ultimo_interpalabra - 2.5) < 1e-6 &&
+                  fabs(g.ultimo_escala_h - 1.2) < 1e-6,
+              "wt25b: Tc/Tw/Tz");
+
+    // 2. Imagen inline con array de filtros /F [/A85 /Fl].
+    Grabador gi;
+    memset(&gi, 0, sizeof gi);
+    ejecuta(&gi, "BI /W 2 /H 2 /CS /RGB /BPC 8 /F [/A85 /Fl] ID abcdef EI", NULL);
+    comprueba(&gi, gi.n_imagen == 1 && gi.ultimo_n_filtros == 2 &&
+                   strcmp(gi.ultimos_filtros[0], "A85") == 0 &&
+                   strcmp(gi.ultimos_filtros[1], "Fl") == 0,
+              "wt25b: inline filter array");
+}
+
 int main(void) {
     prueba_camino();
     prueba_ctm();
@@ -1073,6 +1131,7 @@ int main(void) {
     prueba_recorte_solapado_y_patron_texto();
     prueba_pdf_iso_wave1c();
     prueba_form_cache_pureza();
+    prueba_wt25b();
     printf("pruebas de contenido: %d fallos\n", fallos_totales);
     return fallos_totales ? 1 : 0;
 }

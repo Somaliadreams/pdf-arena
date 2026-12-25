@@ -77,6 +77,14 @@ typedef struct {
     size_t n;
     Color color;
     int modo_render;          // Tr
+    Color color_trazo;        // si a > 0, color de trazo; si no, usa color
+    double grosor_trazo;      // si > 0, grosor en espacio de usuario
+    int extremo_trazo;        // line cap (0..2)
+    int union_trazo;          // line join (0..2)
+    double inglete_trazo;     // miter limit (si > 0)
+    double interletra;        // Tc
+    double interpalabra;      // Tw
+    double escala_h;          // Tz/100 (si != 0)
 } Texto;
 
 typedef struct {
@@ -87,6 +95,8 @@ typedef struct {
     int bpc;
     int componentes;
     const char *filtro;       // filtro inline ("Fl", "AHx"...) o NULL
+    const char *filtros[4];   // cadena de filtros inline (si n_filtros > 0)
+    int n_filtros;
     int con_mascara;          // /IM true
     Matriz matriz;            // cuadrado unidad -> página
     Color color;              // color de relleno para /ImageMask
@@ -126,6 +136,14 @@ typedef struct {
     int hay_bbox_local;
     Matriz ctm_local;         // espacio local del Form -> espacio de página
     int recortado;            // 1 si el /BBox quedó recortado significativamente por el clip padre
+    int hay_estado_heredado;  // 1 si los campos siguientes vienen del Estado del intérprete
+    Color relleno_heredado;
+    Color trazo_heredado;
+    double grosor_heredado;
+    int extremo_heredado;
+    int union_heredado;
+    double inglete_heredado;
+    double opacidad_t_heredada;
 } Grupo;
 
 // Destino de las operaciones. Todos los callbacks son opcionales (NULL).

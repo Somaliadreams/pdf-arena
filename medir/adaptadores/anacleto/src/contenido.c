@@ -42,6 +42,7 @@
 #endif
 
 #include "color.h"
+#include "cmap.h"
 #include "fuente.h"
 #include "jit.h"
 #include "trans.h"
@@ -873,6 +874,10 @@ typedef struct {
     char nombre[64];
     Fuente *fuente;
     uint8_t *datos;  // fuente incrustada: se libera tras su Fuente
+    CMap *cmap;
+    uint8_t *cid_a_gid;
+    size_t cid_a_gid_n;
+    int simbolica;
 } FuenteTexto;
 
 // ------------------------------------------------------------------ estado
@@ -1798,7 +1803,9 @@ static void pinta(Interprete *it, int rellena, int traza, int cierra, int regla)
         grupo = 1;
     } else if (!oculto && it->camino.n > 0 && (rellena || traza)) {
         // ISO 32000-1 §11.6.5.3: cada objeto recibe su propia máscara suave.
-        grupo = abre_grupo_objeto(it, 1.0);
+        // Para patrones sin trazo, /ca se aplica al patrón completo como grupo.
+        double alfa_g = (rellena && e->hay_patron_r && !traza) ? e->opacidad_r : 1.0;
+        grupo = abre_grupo_objeto(it, alfa_g);
     }
     if (it->camino.n > 0 && !oculto) {
         if (rellena && e->hay_patron_r) {
@@ -1899,6 +1906,10 @@ static double ancho_simple(Interprete *it, const PdfObj *f, unsigned code) {
         const PdfObj *first = dget(it, f, "FirstChar");
         const PdfObj *widths = dget(it, f, "Widths");
         const PdfObj *miss = dget(it, f, "MissingWidth");
+        if (!miss) {
+            const PdfObj *fd = dget(it, f, "FontDescriptor");
+            if (fd) miss = dget(it, fd, "MissingWidth");
+        }
         double falta = num_de(miss, 0);
         int primero = 0, nw = 0;
         if (widths && pdf_tipo(widths) == PDF_ARRAY && first && pdf_tipo(first) == PDF_NUM) {
@@ -1941,8 +1952,14 @@ static double ancho_type0(Interprete *it, const PdfObj *f, unsigned code) {
                     i++;
                     continue;
                 }
-                // Los códigos de una fuente Type0 son de 16 bits.
-                int c1 = entero_acotado(pdf_num(a, 0), 0, 65535);
+                // Los códigos de una fuente Type0 son de 16 bits; descartar CIDs negativos.
+                double c1d = pdf_num(a, -1);
+                if (!isfinite(c1d) || c1d < 0 || c1d > 65535) {
+                    const PdfObj *b = resuelve(it, pdf_array_get(w, i + 1));
+                    i += (b && pdf_tipo(b) == PDF_ARRAY) ? 2 : 3;
+                    continue;
+                }
+                int c1 = (int)c1d;
                 const PdfObj *b = resuelve(it, pdf_array_get(w, i + 1));
                 if (b && pdf_tipo(b) == PDF_ARRAY) {
                     if ((int)code >= c1) {
@@ -1954,10 +1971,13 @@ static double ancho_type0(Interprete *it, const PdfObj *f, unsigned code) {
                     }
                     i += 2;
                 } else if (b && pdf_tipo(b) == PDF_NUM && i + 2 < n) {
-                    int c2 = entero_acotado(pdf_num(b, 0), 0, 65535);
-                    const PdfObj *c = resuelve(it, pdf_array_get(w, i + 2));
-                    if ((int)code >= c1 && (int)code <= c2 && c && pdf_tipo(c) == PDF_NUM)
-                        return pdf_num(c, 0);
+                    double c2d = pdf_num(b, -1);
+                    if (isfinite(c2d) && c2d >= c1d && c2d <= 65535) {
+                        int c2 = (int)c2d;
+                        const PdfObj *c = resuelve(it, pdf_array_get(w, i + 2));
+                        if ((int)code >= c1 && (int)code <= c2 && c && pdf_tipo(c) == PDF_NUM)
+                            return pdf_num(c, 0);
+                    }
                     i += 3;
                 } else {
                     i += 2;
@@ -2003,46 +2023,130 @@ static int codigo_unicode(const char *codificacion, int codigo) {
     return codigo;  // sin codificación conocida, el código vale como Unicode
 }
 
+static const char *diferencia_nombre_c(const PdfObj *fuente_obj, int codigo) {
+    const PdfObj *enc = fuente_obj ? pdf_dict_get(fuente_obj, "Encoding") : NULL;
+    const PdfObj *dif = enc ? pdf_dict_get(enc, "Differences") : NULL;
+    if (!dif) return NULL;
+    int actual = 0;
+    for (int i = 0, n = pdf_array_len(dif); i < n; i++) {
+        const PdfObj *o = pdf_array_get(dif, i);
+        if (!o) continue;
+        if (pdf_tipo(o) == PDF_NUM) {
+            double v = pdf_num(o, actual);
+            if (isfinite(v) && v >= 0.0 && v <= 65535.0) actual = (int)v;
+            continue;
+        }
+        const char *nombre = pdf_nombre(o);
+        if (nombre && actual == codigo) return nombre;
+        actual++;
+    }
+    return NULL;
+}
+
 // Fuente del estado de texto, cargada una sola vez por objeto (o por nombre si
 // el recurso falta). Devuelve NULL solo si no hay memoria.
-static Fuente *fuente_texto(Interprete *it, const Estado *e) {
+static FuenteTexto *fuente_texto_info(Interprete *it, const Estado *e) {
     const PdfObj *objeto = e->fuente_obj;
     for (int i = 0; i < it->n_fuentes; i++) {
         FuenteTexto *ft = &it->fuentes[i];
         if (ft->objeto != objeto) continue;
         if (!objeto && strcmp(ft->nombre, e->fuente) != 0) continue;
-        return ft->fuente;
+        return ft;
     }
     Fuente *f = NULL;
     uint8_t *datos = NULL;
+    CMap *cm = NULL;
+    uint8_t *cid_a_gid = NULL;
+    size_t cid_a_gid_n = 0;
+    int simbolica = 0;
     if (objeto) {
-        const PdfObj *desc = pdf_dict_get(objeto, "FontDescriptor");
-        const PdfObj *ff = desc ? pdf_dict_get(desc, "FontFile2") : NULL;
-        if (!ff && desc) ff = pdf_dict_get(desc, "FontFile3");
-        if (ff) {
-            size_t n = 0;
-            datos = pdf_stream(ff, &n);
+        const PdfObj *desc = dget(it, objeto, "FontDescriptor");
+        const PdfObj *df_comp = NULL;
+        if (!desc && fuente_type0(objeto)) {
+            const PdfObj *dfs = dget(it, objeto, "DescendantFonts");
+            if (dfs && pdf_tipo(dfs) == PDF_ARRAY)
+                df_comp = resuelve(it, pdf_array_get(dfs, 0));
+            if (df_comp) desc = dget(it, df_comp, "FontDescriptor");
+        }
+        const PdfObj *ff2 = desc ? dget(it, desc, "FontFile2") : NULL;
+        const PdfObj *ff3 = desc ? dget(it, desc, "FontFile3") : NULL;
+        const PdfObj *ff1 = desc ? dget(it, desc, "FontFile") : NULL;
+        size_t n = 0;
+        if (ff2) {
+            datos = pdf_stream(ff2, &n);
             if (datos) f = fuente_ttf(datos, n);
-            if (!f && datos) {
-                free(datos);
-                datos = NULL;
+        } else if (ff3) {
+            datos = pdf_stream(ff3, &n);
+            if (datos) {
+                const char *sub = nombre_de(dget(it, ff3, "Subtype"));
+                if (sub && strcmp(sub, "OpenType") == 0) {
+                    f = fuente_ttf(datos, n);
+                } else {
+                    f = fuente_cff(datos, n);
+                    if (!f) f = fuente_ttf(datos, n);
+                }
             }
+        } else if (ff1) {
+            datos = pdf_stream(ff1, &n);
+            if (datos) f = fuente_type1(datos, n);
+        }
+        if (!f && datos) {
+            free(datos);
+            datos = NULL;
         }
         if (!f) {
-            const PdfObj *base = pdf_dict_get(objeto, "BaseFont");
+            const PdfObj *base = dget(it, objeto, "BaseFont");
             const char *nombre = base ? pdf_nombre(base) : NULL;
             f = fuente_estandar14(nombre ? nombre : "Helvetica");
+        }
+        if (f && desc) {
+            int flags = (int)num_de(dget(it, desc, "Flags"), 0);
+            if (flags & 4) {
+                simbolica = 1;
+                fuente_establecer_simbolica(f, 1);
+            }
+        }
+        if (f && fuente_type0(objeto)) {
+            const PdfObj *enc = dget(it, objeto, "Encoding");
+            if (enc && pdf_tipo(enc) == PDF_NOMBRE) {
+                const char *en = pdf_nombre(enc);
+                if (en && strcmp(en, "Identity-V") == 0) cm = cmap_identidad(1);
+                else if (en && strcmp(en, "Identity-H") == 0) cm = cmap_identidad(0);
+            } else if (enc && pdf_tipo(enc) == PDF_STREAM) {
+                size_t cn = 0;
+                uint8_t *cb = pdf_stream(enc, &cn);
+                if (cb) {
+                    cm = cmap_parse(cb, cn);
+                    free(cb);
+                }
+            }
+            if (!df_comp) {
+                const PdfObj *dfs = dget(it, objeto, "DescendantFonts");
+                if (dfs && pdf_tipo(dfs) == PDF_ARRAY)
+                    df_comp = resuelve(it, pdf_array_get(dfs, 0));
+            }
+            if (df_comp) {
+                const PdfObj *mapa = dget(it, df_comp, "CIDToGIDMap");
+                if (mapa && pdf_tipo(mapa) == PDF_STREAM)
+                    cid_a_gid = pdf_stream(mapa, &cid_a_gid_n);
+            }
         }
     } else {
         f = fuente_estandar14(e->fuente[0] ? e->fuente : "Helvetica");
     }
-    if (!f) return NULL;
+    if (!f) {
+        if (cm) cmap_libre(cm);
+        free(cid_a_gid);
+        return NULL;
+    }
     if (it->n_fuentes == it->cap_fuentes) {
         int ncap = it->cap_fuentes ? it->cap_fuentes * 2 : 4;
         FuenteTexto *nf = (FuenteTexto *)a_realloc(it->fuentes, (size_t)ncap * sizeof *nf);
         if (!nf) {
             fuente_libre(f);
             free(datos);
+            if (cm) cmap_libre(cm);
+            free(cid_a_gid);
             return NULL;
         }
         it->fuentes = nf;
@@ -2054,13 +2158,19 @@ static Fuente *fuente_texto(Interprete *it, const Estado *e) {
     if (!objeto) copia_nombre(ft->nombre, sizeof ft->nombre, e->fuente);
     ft->fuente = f;
     ft->datos = datos;
-    return f;
+    ft->cmap = cm;
+    ft->cid_a_gid = cid_a_gid;
+    ft->cid_a_gid_n = cid_a_gid_n;
+    ft->simbolica = simbolica;
+    return ft;
 }
 
 static void suelta_fuentes_texto(Interprete *it) {
     for (int i = 0; i < it->n_fuentes; i++) {
         fuente_libre(it->fuentes[i].fuente);
         free(it->fuentes[i].datos);
+        if (it->fuentes[i].cmap) cmap_libre(it->fuentes[i].cmap);
+        free(it->fuentes[i].cid_a_gid);
     }
     free(it->fuentes);
     it->fuentes = NULL;
@@ -2098,23 +2208,73 @@ static void contorno_anade(Interprete *it, RutaContenido *r, SegTipo tipo, Punto
 // Acumula en `r` los contornos de los glifos de la cadena, ya en espacio de
 // página: `m` es la matriz de texto (em -> página) y el avance de cada glifo se
 // aplica antes que ella, como al dibujar.
-static void contorno_glifos(Interprete *it, Fuente *f, const uint8_t *s, size_t n,
-                            int compuesta, const char *codificacion, Matriz m,
-                            RutaContenido *r) {
+static void contorno_glifos(Interprete *it, const FuenteTexto *ft, const Estado *e,
+                            const uint8_t *s, size_t n, int compuesta,
+                            const char *codificacion, Matriz m, RutaContenido *r) {
+    Fuente *f = ft->fuente;
+    const PdfObj *fobj = e->fuente_obj;
+    const PdfObj *enc_o = (!compuesta && fobj) ? pdf_dict_get(fobj, "Encoding") : NULL;
+    const PdfObj *dif_o =
+        (enc_o && pdf_tipo(enc_o) == PDF_DICT) ? pdf_dict_get(enc_o, "Differences") : NULL;
+    double tc_em = e->tam_fuente != 0.0 ? e->interletra / e->tam_fuente : 0.0;
+    double tw_em = e->tam_fuente != 0.0 ? e->interpalabra / e->tam_fuente : 0.0;
     double avance = 0;
     Punto inicio = {0, 0};
     for (size_t i = 0; i < n && it->error == A_OK;) {
-        int codigo, paso;
-        if (compuesta && i + 1 < n) {
-            codigo = ((int)s[i] << 8) | (int)s[i + 1];
-            paso = 2;
+        uint32_t cid_val = 0;
+        int codigo, paso, cid_ok = 1;
+        if (compuesta) {
+            if (ft->cmap) {
+                size_t cons = 0;
+                cid_ok = cmap_decodificar(ft->cmap, s + i, n - i, &cid_val, &cons);
+                if (cons == 0) cons = 1;
+                codigo = (int)(cid_val & 0xFFFFu);
+                paso = (int)cons;
+            } else if (i + 1 < n) {
+                codigo = ((int)s[i] << 8) | (int)s[i + 1];
+                cid_val = (uint32_t)codigo;
+                paso = 2;
+            } else {
+                codigo = s[i];
+                cid_val = (uint32_t)codigo;
+                paso = 1;
+            }
         } else {
             codigo = s[i];
             paso = 1;
         }
-        int unicode = codigo_unicode(codificacion, codigo);
         RutaGlifo g;
-        int res = fuente_glifo(f, unicode, &g, NULL);
+        glifo_inicia(&g);
+        int res = 0;
+        double av = 0.0;
+        if (compuesta) {
+            if (!cid_ok) {
+                i += (size_t)paso;
+                continue;
+            }
+            int gid = (int)cid_val;
+            if (ft->cid_a_gid && cid_val < ft->cid_a_gid_n / 2u)
+                gid = ((int)ft->cid_a_gid[2u * cid_val] << 8) |
+                      (int)ft->cid_a_gid[2u * cid_val + 1u];
+            res = fuente_glifo_gid(f, gid, &g, NULL);
+            av = fobj ? ancho_type0(it, fobj, (unsigned)codigo) / 1000.0
+                      : fuente_avance_gid(f, gid);
+        } else {
+            int unicode = codigo_unicode(codificacion, codigo);
+            const char *gn = dif_o ? diferencia_nombre_c(fobj, codigo) : NULL;
+            if (gn) {
+                res = fuente_glifo_nombre(f, gn, &g, NULL);
+                if (res <= 0) res = fuente_glifo(f, unicode, &g, NULL);
+            } else if (ft->simbolica && !enc_o) {
+                int gid = fuente_glifo_por_cod_simbolico(f, codigo);
+                res = gid > 0 ? fuente_glifo_gid(f, gid, &g, NULL) : 0;
+                if (res <= 0) res = fuente_glifo(f, unicode, &g, NULL);
+            } else {
+                res = fuente_glifo(f, unicode, &g, NULL);
+            }
+            av = fobj ? ancho_simple(it, fobj, (unsigned)codigo) / 1000.0
+                      : fuente_avance(f, unicode);
+        }
         if (res > 0) {
             Matriz gm = matriz_mul((Matriz){1, 0, 0, 1, avance, 0}, m);
             for (size_t k = 0; k < g.n; k++) {
@@ -2139,7 +2299,7 @@ static void contorno_glifos(Interprete *it, Fuente *f, const uint8_t *s, size_t 
             it->error = A_ERR_MEMORIA;
         }
         glifo_libre(&g);
-        avance += fuente_avance(f, unicode);
+        avance += av + tc_em + (codigo == 0x20 ? tw_em : 0.0);
         i += (size_t)paso;
     }
 }
@@ -2253,13 +2413,13 @@ static void mostrar(Interprete *it, const unsigned char *s, size_t n) {
     ruta_local.caja = rect_vacio();
     int hay_ruta = 0;
     if (necesita_contorno) {
-        Fuente *f = fuente_texto(it, e);
-        if (!f) {
+        FuenteTexto *ft = fuente_texto_info(it, e);
+        if (!ft) {
             it->error = A_ERR_MEMORIA;
         } else {
             marca_t = arena_marca(&it->arena_texto);
             marca_valida = 1;
-            contorno_glifos(it, f, s, n, compuesta, codificacion_de(e->fuente_obj),
+            contorno_glifos(it, ft, e, s, n, compuesta, codificacion_de(e->fuente_obj),
                             matriz, &ruta_local);
             hay_ruta = ruta_local.n > 0;
         }
@@ -2283,6 +2443,14 @@ static void mostrar(Interprete *it, const unsigned char *s, size_t n) {
         t.n = n;
         t.color = e->relleno;
         t.modo_render = usa_patron ? 1 : mr;
+        t.color_trazo = e->trazo;
+        t.grosor_trazo = e->grosor;
+        t.extremo_trazo = e->extremo;
+        t.union_trazo = e->union_;
+        t.inglete_trazo = e->inglete;
+        t.interletra = e->interletra;
+        t.interpalabra = e->interpalabra;
+        t.escala_h = e->escala_h;
         Clip clip = clip_actual(it);
         it->disp->texto(it->ctx, &t, &clip);
     }
@@ -3173,6 +3341,14 @@ static void hacer_xobject(Interprete *it, const char *nombre) {
             gr.hay_bbox_local = hay_caja;
             gr.ctm_local = e->ctm;
             gr.recortado = form_recortado;
+            gr.hay_estado_heredado = 1;
+            gr.relleno_heredado = it->estado.relleno;
+            gr.trazo_heredado = it->estado.trazo;
+            gr.grosor_heredado = it->estado.grosor;
+            gr.extremo_heredado = it->estado.extremo;
+            gr.union_heredado = it->estado.union_;
+            gr.inglete_heredado = it->estado.inglete;
+            gr.opacidad_t_heredada = it->estado.opacidad_t;
             it->disp->grupo_inicio(it->ctx, &gr);
             grupo = 1;
             // ISO 32000 11.6.4.4 / 11.6.5.3: en un grupo de transparencia,
@@ -3277,6 +3453,8 @@ typedef struct {
     int es_num;
     double num;
     char nombre[32];
+    char filtros[4][32];
+    int n_filtros;
 } EntradaInline;
 
 static void consume_valor(Lexico *l, Token *t) {
@@ -3309,10 +3487,29 @@ static int imagen_inline(Interprete *it, Lexico *l) {
             clave[cn] = 0;
             if (lexico_siguiente(l, &t) != 1) return 0;
             if (t.tipo == T_OPERADOR && t.clave == CLAVE2('I', 'D')) break;
-            if (t.tipo == T_ARRAY_INI || t.tipo == T_DICT_INI) consume_valor(l, &t);
             if (n < 24) {
                 memset(&ent[n], 0, sizeof ent[n]);
                 memcpy(ent[n].clave, clave, cn + 1);
+            }
+            if (t.tipo == T_ARRAY_INI &&
+                (!strcmp(clave, "F") || !strcmp(clave, "Filter"))) {
+                int nivel = 1;
+                while (nivel > 0 && lexico_siguiente(l, &t) == 1) {
+                    if (t.tipo == T_ARRAY_INI) nivel++;
+                    else if (t.tipo == T_ARRAY_FIN) nivel--;
+                    else if (nivel == 1 && t.tipo == T_NOMBRE && n < 24 &&
+                             ent[n].n_filtros < 4) {
+                        size_t nn = t.n < 31 ? t.n : 31;
+                        memcpy(ent[n].filtros[ent[n].n_filtros], t.texto, nn);
+                        ent[n].filtros[ent[n].n_filtros][nn] = 0;
+                        ent[n].n_filtros++;
+                    }
+                }
+                if (n < 24) n++;
+                continue;
+            }
+            if (t.tipo == T_ARRAY_INI || t.tipo == T_DICT_INI) consume_valor(l, &t);
+            if (n < 24) {
                 if (t.tipo == T_NUM) {
                     ent[n].es_num = 1;
                     ent[n].num = t.num;
@@ -3346,15 +3543,27 @@ static int imagen_inline(Interprete *it, Lexico *l) {
     double ancho = 0, alto = 0, bpc = 8;
     const char *cs = "G";
     const char *filtro = NULL;
+    const char *filtros[4] = {0};
+    int n_filtros = 0;
     int con_mascara = 0;
     for (int i = 0; i < n; i++) {
         const char *k = ent[i].clave;
-        if (!strcmp(k, "W") && ent[i].es_num) ancho = ent[i].num;
-        else if (!strcmp(k, "H") && ent[i].es_num) alto = ent[i].num;
-        else if (!strcmp(k, "BPC") && ent[i].es_num) bpc = ent[i].num;
-        else if (!strcmp(k, "CS")) cs = ent[i].nombre;
-        else if (!strcmp(k, "F")) filtro = ent[i].nombre;
-        else if (!strcmp(k, "IM") && ent[i].es_num) con_mascara = ent[i].num != 0;
+        if ((!strcmp(k, "W") || !strcmp(k, "Width")) && ent[i].es_num) ancho = ent[i].num;
+        else if ((!strcmp(k, "H") || !strcmp(k, "Height")) && ent[i].es_num) alto = ent[i].num;
+        else if ((!strcmp(k, "BPC") || !strcmp(k, "BitsPerComponent")) && ent[i].es_num) bpc = ent[i].num;
+        else if (!strcmp(k, "CS") || !strcmp(k, "ColorSpace")) cs = ent[i].nombre;
+        else if (!strcmp(k, "F") || !strcmp(k, "Filter")) {
+            if (ent[i].n_filtros > 0) {
+                n_filtros = ent[i].n_filtros;
+                for (int fi = 0; fi < n_filtros; fi++) filtros[fi] = ent[i].filtros[fi];
+                filtro = filtros[0];
+            } else if (ent[i].nombre[0]) {
+                filtro = ent[i].nombre;
+                filtros[0] = ent[i].nombre;
+                n_filtros = 1;
+            }
+        } else if ((!strcmp(k, "IM") || !strcmp(k, "ImageMask")) && ent[i].es_num)
+            con_mascara = ent[i].num != 0;
     }
     int comp = 1;
     if (!strcmp(cs, "RGB") || !strcmp(cs, "DeviceRGB")) comp = 3;
@@ -3373,6 +3582,8 @@ static int imagen_inline(Interprete *it, Lexico *l) {
         if (bpc == 1 || bpc == 2 || bpc == 4 || bpc == 8 || bpc == 16) im.bpc = (int)bpc;
         im.componentes = comp;
         im.filtro = filtro;
+        im.n_filtros = n_filtros;
+        for (int fi = 0; fi < n_filtros; fi++) im.filtros[fi] = filtros[fi];
         im.con_mascara = con_mascara;
         im.matriz = it->estado.ctm;
         im.color = it->estado.relleno;

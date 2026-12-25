@@ -8,3 +8,4 @@ medir/node_modules/
 medir/package-lock.json
 lectores/
 lectores-asan/
+medir/adaptadores/churro/compilado/

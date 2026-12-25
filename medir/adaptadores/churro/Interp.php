@@ -27,8 +27,13 @@ final class Estado {
 /** La página hay que pintarla $k veces más fina y promediar (ver Interp::afinar()). */
 final class MasFino extends Exception { public function __construct(public int $k) { parent::__construct('más fino'); } }
 
+/** Lo que hay dentro de una capa no lo sabe hacer el núcleo: la página, otra vez, con todas las capas en PHP. */
+final class SinCapas extends Exception {}
+
 final class Interp {
     public static bool $afina = false;
+    public static bool $conCapas = true;             // si los grupos, las fusiones, las máscaras y los patrones los pinta el núcleo
+    public static ?Bloste $nucleo = null;
     /**
      * Las figuras se componen una a una con su cobertura, como si lo que tapa cada una dentro de un píxel no tuviera que
      * ver con lo que tapan las demás. Donde los bordes casan (teselas de un patrón, grupos, recortes metidos unos en
@@ -75,6 +80,7 @@ final class Interp {
     private ?Capas $capas = null;
     private array $conFondo = [];            // formularios (por posición en el fichero) cuyo grupo no aislado necesita su fondo
 
+    private ?Bloste $nat = null;      // el núcleo nativo, que también ayuda cuando se pinta en una capa de PHP
     public function __construct(public Pdf $pdf) {
         $this->patrones = new Patrones($this);
         $this->capas = new Capas($pdf);
@@ -113,7 +119,7 @@ final class Interp {
     // ------------------------------------------------------------------ página
     public function pagina(array $pg, array $her, Capa $L, array $ctm): void {
         self::$directos = 0;
-        $this->L = $L;
+        $this->L = $L; $this->nat = self::$nucleo = $L->nat;
         $st = new Estado();
         $st->ctm = $ctm;
         $st->clip = new Recorte($L->x0, $L->y0, $L->x0 + $L->w, $L->y0 + $L->h);
@@ -294,7 +300,7 @@ final class Interp {
 
     private function empaqueta(Bloste $f): string {
         $st = $this->st;
-        $raro = (is_object($st->fill) ? 1 : 0) | (is_object($st->stroke) ? 2 : 0) | ($st->bm !== 'Normal' || $st->sm !== null ? 4 : 0)
+        $raro = (is_object($st->fill) ? 1 : 0) | (is_object($st->stroke) ? 2 : 0) | ($st->bm !== 'Normal' || $st->sm !== null ? (Bloste::sirve($st->sm) ? 64 : 4) : 0)
             | ($this->oculto ? 8 : 0) | ($this->sinColor ? 16 : 0) | ($this->hayTextoRecorte ? 32 : 0);
         $this->idRes ??= $f->recursos($this->res);
         return $f->empaqueta($st, $raro, $this->idRes, $this->tm, $this->tlm);
@@ -429,7 +435,7 @@ final class Interp {
             if ($c === '%') continue;
             try {
                 $this->op($t, $s);
-            } catch (MasFino | BlosteRoto $e) {
+            } catch (MasFino | BlosteRoto | SinCapas $e) {
                 throw $e;
             } catch (Exception | TypeError | ValueError | ArithmeticError $e) {      // lo que no se puede dibujar no se lleva por delante lo demás
                 if (count($this->avisos) < 20) $this->avisos[] = "$t: " . $e->getMessage();
@@ -665,7 +671,11 @@ final class Interp {
                 case 'D': $st->dash = [$this->nums($this->pdf->res($v[0] ?? [])), (float)$this->pdf->res($v[1] ?? 0)]; break;
                 case 'CA': $st->CA = (float)$v; break;
                 case 'ca': $st->ca = (float)$v; break;
-                case 'BM': $st->bm = is_array($v) ? (string)$this->pdf->res($v[0] ?? 'Normal') : (string)$v; if ($st->bm === 'Compatible') $st->bm = 'Normal'; break;
+                case 'BM':
+                    // de una lista, el primero que se conozca
+                    $st->bm = 'Normal';
+                    foreach (is_array($v) ? $v : [$v] as $m) { $m = $this->pdf->res($m); if ($m === 'Compatible' || in_array($m, Bloste::FUSION, true)) { $st->bm = $m === 'Compatible' ? 'Normal' : $m; break; } }
+                    break;
                 case 'Font':
                     if (is_array($v) && isset($v[0])) { $st->fuente = $this->cargarFuente($v[0]); $st->fs = (float)$this->pdf->res($v[1] ?? 1); }
                     break;
@@ -697,18 +707,48 @@ final class Interp {
             return $memo[$k] ??= min(1.0, max(0.0, (float)($tr([$k / 4096])[0] ?? 0.0)));
         };
         $st = $this->st;
+        $fuera = $val($f);
+        $dice = !$lum || isset($d['BC']) || !in_array($this->pdf->get($this->pdf->get($g, 'Group'), 'CS'), [null, 'DeviceCMYK'], true);
+        if (self::$conCapas && $this->nat !== null && $this->L->nat !== null) return $this->mascaraNativa($g, $lum, $f, $fuera, $dice, $tr === null ? null : $val);
         $oc = $this->oculto; $this->oculto = 0;
         $capa = $this->formaACapa($g, $st->ctm, $st->clip);
         $this->oculto = $oc;
-        $fuera = $val($f);
         if ($capa === null) return [0, 0, 0, 0, [], $fuera];
         $n = $capa->w * $capa->h;
         // un grupo que no pinta nada, sin /BC y sin un /CS del que saber el fondo (en CMYK, el papel): la máscara no dice nada, y no se aplica
-        if ($lum && !isset($d['BC']) && in_array($this->pdf->get($this->pdf->get($g, 'Group'), 'CS'), [null, 'DeviceCMYK'], true) && $capa->A && max($capa->A) <= 0.0) return null;
+        if (!$dice && $capa->A && max($capa->A) <= 0.0) return null;
         $o = array_fill(0, $n, 0.0);
         if (!$lum) for ($i = 0; $i < $n; $i++) $o[$i] = $val($capa->A[$i]);
         else for ($i = 0; $i < $n; $i++) $o[$i] = $val(0.3 * $capa->R[$i] + 0.59 * $capa->G[$i] + 0.11 * $capa->B[$i] + (1.0 - $capa->A[$i]) * $f);
         return [$capa->x0, $capa->y0, $capa->w, $capa->h, $o, $fuera];
+    }
+
+    private array $mascaras = [];            // las ya pintadas en esta página
+    /** La misma máscara, pintada por el núcleo en un lienzo aparte. $val: la función, si la hay. */
+    private function mascaraNativa(Stm $g, bool $lum, float $f, float $fuera, bool $dice, ?callable $val): ?array {
+        if ($this->prof > 60) return [0, 0, 0, 0, [], $fuera];
+        $st = $this->st; $L0 = $this->L;
+        [$c, $bb] = $this->cajaForma($g, $st->ctm);
+        [$pts, $e] = $this->aristasCaja($c, $bb);
+        $rc = $this->recorteCaja($pts, $e, new Recorte($st->clip->x0, $st->clip->y0, $st->clip->x1, $st->clip->y1));
+        $x0 = max($rc->x0, $L0->x0); $y0 = max($rc->y0, $L0->y0); $x1 = min($rc->x1, $L0->x0 + $L0->w); $y1 = min($rc->y1, $L0->y0 + $L0->h);
+        if ($x1 <= $x0 || $y1 <= $y0) return $this->nat->vacia($fuera);
+        self::afinar(2);
+        // la misma, con el mismo estado y en el mismo sitio, no se pinta dos veces
+        $k = $g->off <= 0 || $val !== null || is_object($st->fill) || is_object($st->stroke) ? null
+            : serialize([$g->off, $lum, $f, $c, $x0, $y0, $x1, $y1, $st->fill, $st->stroke, $st->lw, $st->cap, $st->join, $st->miter, $st->dash, $st->fs, $st->tz, $st->leading, $st->tc, $st->tw, $st->sube, $st->tr, $st->fuente?->nat]);
+        if ($k !== null && array_key_exists($k, $this->mascaras)) return $this->mascaras[$k];
+        $oc = $this->oculto; $this->oculto = 0;
+        $this->nat->abreLienzo($x1, $y1); $ko = $this->nat->ponKo(false);
+        $this->enCapa($g, $c, $rc->con($x0, $y0, $x1, $y1), Capa::lienzo($this->nat, $x1, $y1));
+        $this->nat->ponKo($ko);
+        $this->oculto = $oc;
+        $t = null;
+        if ($val !== null) { $t = []; for ($i = 0; $i <= 4096; $i++) $t[] = $val($i / 4096); }
+        [$m, $algo] = $this->nat->cierraMascara($lum, $x0, $y0, $x1 - $x0, $y1 - $y0, $f, $fuera, $t);
+        if (!$algo && !$dice) $m = null;
+        if ($k !== null) $this->mascaras[$k] = $m;
+        return $m;
     }
 
     // ------------------------------------------------------------------ recorte
@@ -786,7 +826,9 @@ final class Interp {
         $L0 = $this->L;
         // si no es un relleno opaco y normal, las teselas se dibujan en una capa aparte, que luego se compone
         $aparte = $st->bm !== 'Normal' || $alpha < 0.999 || $st->sm !== null || $L0->ko || $L0->S !== null || $L0->H !== null;
-        if ($aparte) $this->L = new Capa($cx0, $cy0, $cx1 - $cx0, $cy1 - $cy0);
+        $n0 = null;
+        if ($aparte && $L0->nat !== null && Bloste::sirve($st->sm)) { $n0 = $L0->nat->abre([$cx0, $cy0, $cx1, $cy1]); if ($n0 < 0) return true; }
+        elseif ($aparte) $this->L = new Capa($cx0, $cy0, $cx1 - $cx0, $cy1 - $cy0);
         $this->prof++;
         for ($j = $j0; $j <= $j1; $j++) {
             for ($i = $i0; $i <= $i1; $i++) {
@@ -826,7 +868,8 @@ final class Interp {
         $capa = $this->L;
         $this->restaurar($s);
         $this->patronBase = $base0;
-        if ($aparte) $this->componer($L0, $capa, $alpha, $st->bm, new Recorte($cx0, $cy0, $cx1, $cy1), $st->sm);
+        if ($n0 !== null) $L0->nat->cierra($n0, $alpha, $st->bm, null, $st->sm);
+        elseif ($aparte) $this->componer($L0, $capa, $alpha, $st->bm, new Recorte($cx0, $cy0, $cx1, $cy1), $st->sm);
         return true;
     }
 
@@ -1160,11 +1203,14 @@ final class Interp {
         if ($esGrupo) {
             $aislado = $this->pdf->res($grupo['I'] ?? false) === true; $ko = $this->pdf->res($grupo['K'] ?? false) === true;
             // un grupo no aislado ni knockout, opaco y normal, es lo mismo que pintar su contenido directamente
+            // lo de dentro de un knockout necesita saber la forma de cada grupo, además de su alfa: eso solo lo hace PHP
+            if ($this->L->nat !== null && $this->L->nat->enKo()) throw new SinCapas('grupo dentro de un knockout');
             if ($aislado || $ko || $st->ca < 1.0 || $st->bm !== 'Normal' || $st->sm !== null || $this->L->ko || $this->L->H !== null) {
                 $fondo = !$aislado && ($ko || isset($this->conFondo[$f->off]));
                 $capa = $aislado && !$ko ? $this->deTextura($f, $c, $bb, $rc) : null;
                 // la caja del grupo recorta su contenido, así que al componer solo falta el recorte de fuera
                 if ($capa !== null) { $this->componer($this->L, $capa, $st->ca, $st->bm, $rc, $st->sm); return; }
+                if ($this->L->nat !== null && Bloste::sirve($st->sm) && (!$ko || $aislado || $st->bm === 'Normal')) { $this->grupo($f, $c, $pts, $e, $rc, $aislado, $ko); return; }
                 $capa = $this->formaACapa($f, $st->ctm, $rc, $fondo, $ko, $this->L->ko || $this->L->H !== null);
                 if ($capa !== null && !$aislado && !$fondo && $capa->fusion) {
                     // dentro hay modos de fusión: el fondo cuenta, y hay que repetirlo con él
@@ -1181,6 +1227,24 @@ final class Interp {
         $n->clip = $rc;
         if ($esGrupo) { $n->ca = $n->CA = 1.0; $n->bm = 'Normal'; $n->sm = null; }
         $this->dentro($f, $n, $c);
+    }
+
+    /** Un grupo que pinta el núcleo en una capa suya: solo hay que decirle dónde empieza y dónde acaba. */
+    private function grupo(Stm $f, array $c, array $pts, array $e, Recorte $rc, bool $aislado, bool $ko): void {
+        $st = $this->st; $b = $this->L->nat;
+        self::afinar(2);
+        if ($this->prof > 60) return;
+        // sin aislar y en modo Normal, el resultado está a medio camino (lo que diga el alfa) entre el fondo y lo pintado sobre él
+        $fondo = !$aislado && $st->bm === 'Normal';
+        $n = clone $st;
+        $n->ctm = $c; $n->clip = $this->recorteCaja($pts, $e, new Recorte($rc->x0, $rc->y0, $rc->x1, $rc->y1));
+        $n->ca = $n->CA = 1.0; $n->bm = 'Normal'; $n->sm = null;
+        $k = $b->abre([$rc->x0, $rc->y0, $rc->x1, $rc->y1], $fondo, $ko);
+        if ($k < 0) return;
+        $antes = $b->ponKo($ko);
+        $this->dentro($f, $n, $c);
+        $b->ponKo($antes);
+        if ($b->cierra($k, $st->ca, $st->bm, $st->clip, $st->sm, $fondo) && !$aislado) throw new SinCapas('fusión en un grupo sin aislar');
     }
 
     /** Ejecuta el contenido de un formulario con el estado dado y deja todo como estaba. */
@@ -1360,6 +1424,11 @@ final class Interp {
         $x1 = min($g->x0 + $g->w, $rc->x1, $dst->x0 + $dst->w); $y1 = min($g->y0 + $g->h, $rc->y1, $dst->y0 + $dst->h);
         if ($bm !== 'Normal') $dst->fusion = true;
         if ($x1 <= $x0 || $y1 <= $y0) return;
+        if ($dst->nat !== null && $g->S === null && ($bm !== 'Normal' || $sm !== null) && Bloste::sirve($sm)) {
+            $dst->nat->conCapa([$x0, $y0, $x1, $y1], $bm, $sm, $alpha, fn($a) => $dst->nat->capa($g, $a, $rc));
+            return;
+        }
+        if ($sm !== null && $sm[4] === null) $sm = self::$nucleo->valores($sm);
         if ($dst->nat !== null) {
             if ($bm === 'Normal') {
                 $t = $g;
@@ -1432,11 +1501,19 @@ final class Interp {
         // si a cada píxel le tocan ocho muestras o más por lado, de un JPEG basta la media de cada bloque
         $this->pdf->octavo = $W * $H > 4000000 && (abs($inv[0]) + abs($inv[2])) * $W >= 8.0 && (abs($inv[1]) + abs($inv[3])) * $H >= 8.0;
         $this->pdf->destino = [1.0 / max(1e-9, abs($inv[0]) + abs($inv[2])), 1.0 / max(1e-9, abs($inv[1]) + abs($inv[3]))];
-        try { $i = Imagen::crear($this->pdf, $im, $this->dicCs()); } finally { $this->pdf->octavo = false; $this->pdf->destino = null; }
+        // la misma imagen otra vez: el espacio de color puede ser un nombre de los recursos, que cambian de un formulario a otro
+        $cs = $d['ColorSpace'] ?? null; $guarda = $this->nat !== null && $im->mem === null && !$this->pdf->octavo && (!is_string($cs) || str_starts_with($cs, 'Device'))
+            && !in_array('JPXDecode', (array)$this->pdf->res($d['Filter'] ?? null), true);
+        $i = $guarda ? $this->nat->guardada($im) : null;
+        try { $i ??= Imagen::crear($this->pdf, $im, $this->dicCs(), nat: $this->nat); } finally { $this->pdf->octavo = false; $this->pdf->destino = null; }
+        if ($this->nat !== null) {
+            if ($this->nat->cabe(strlen($i->rgb ?? '') + strlen($i->alfa ?? ''))) { $this->nat->toma($i); if ($guarda) $this->nat->guarda($im, $i); }
+            else $this->nat->suelta($i);
+        }
         $L = $this->L;
         $st = $this->st;
         $tinta = null;
-        if ($i->rgb === null) {
+        if ($i->plantilla()) {
             $tinta = $st->fill;
             if (is_object($tinta)) { $tinta = $tinta->muestreador($this); if ($tinta === null) return; }
         }
@@ -1447,7 +1524,20 @@ final class Interp {
             $x0 = self::ent($x0); $y0 = self::ent($y0); $x1 = max($x0 + 1, self::ent($x1)); $y1 = max($y0 + 1, self::ent($y1));
             $e = [$x0, $y0, $x1, $y0, $x1, $y0, $x1, $y1, $x1, $y1, $x0, $y1, $x0, $y1, $x0, $y0];
         }
-        Raster::rellenar($L, $e, false, new PintorImagen($i, $inv, $tinta), $st->ca, $st->bm, $st->clip, $st->sm);
+        $p = new PintorImagen($i, $inv, $tinta);
+        if ($i->nRgb >= 0 || $i->nAlfa >= 0) {
+            [$bx0, $by0, $bx1, $by1] = Raster::caja($e); $rc = $st->clip;
+            $caja = [max((int)floor($bx0), $rc->x0, $L->x0), max((int)floor($by0), $rc->y0, $L->y0), min((int)ceil($bx1), $rc->x1, $L->x0 + $L->w), min((int)ceil($by1), $rc->y1, $L->y0 + $L->h)];
+            if ($caja[2] <= $caja[0] || $caja[3] <= $caja[1] || $st->ca <= 0.0) return;
+            $t = is_object($tinta) ? Bloste::textura($tinta, PHP_INT_MAX) : null;
+            if ($L->nat !== null && ($t !== null || $st->bm !== 'Normal' || $st->sm !== null) && ($t !== null || !is_object($tinta)) && Bloste::sirve($st->sm)) {
+                $L->nat->conCapa($caja, $st->bm, $st->sm, $st->ca, fn($a) => $L->nat->ponImagen($e, $i, $inv, $t === null ? $tinta : null, $a, $rc, null, $caja, $t));
+                return;
+            }
+            if ($L->nat !== null && $st->bm === 'Normal' && !is_object($tinta)) { $st->sm = $L->nat->valores($st->sm); $L->nat->ponImagen($e, $i, $inv, $tinta, $st->ca, $rc, $st->sm, $caja); return; }
+            $p->prepara($this->nat, $caja);
+        }
+        Raster::rellenar($L, $e, false, $p, $st->ca, $st->bm, $st->clip, $st->sm);
     }
 
     private function imagenGrande(Stm $im, int $W, int $H, int $nc, bool $inv): void {
@@ -1531,8 +1621,10 @@ final class Interp {
             }
         }
         // componer
-        $L = $this->L;
-        if ($L->nat !== null) { if ($st->bm !== 'Normal') $L->traer(); else $L = new Capa($ix0, $iy0, $ow, $oh); }
+        $L = $this->L; $bm = $st->bm; $sm = $st->sm;
+        if ($L->nat !== null && Bloste::sirve($sm)) { $L = new Capa($ix0, $iy0, $ow, $oh); $bm = 'Normal'; $sm = null; }
+        elseif ($L->nat !== null) { if ($bm !== 'Normal') $L->traer(); else $L = new Capa($ix0, $iy0, $ow, $oh); }
+        if ($sm !== null && $sm[4] === null) $sm = self::$nucleo->valores($sm);
         if ($L === $this->L) $rc->listo(); else $rc = new Recorte($ix0, $iy0, $ix1, $iy1);
         $R = &$L->R; $G = &$L->G; $B = &$L->B; $A = &$L->A;
         for ($y = 0; $y < $oh; $y++) {
@@ -1546,14 +1638,14 @@ final class Interp {
                 if ($inv) { $r = 1 - $r; $g = 1 - $g; $b = 1 - $b; }
                 $sa = $st->ca;
                 if ($rc->m !== null) $sa *= $rc->m[($iy0 + $y - $rc->my0) * $rc->mw + $ix0 + $x - $rc->mx0];
-                if ($st->sm !== null) {
-                    $qx = $ix0 + $x - $st->sm[0]; $qy = $iy0 + $y - $st->sm[1];
-                    $sa *= ($qx >= 0 && $qy >= 0 && $qx < $st->sm[2] && $qy < $st->sm[3]) ? $st->sm[4][$qy * $st->sm[2] + $qx] : $st->sm[5];
+                if ($sm !== null) {
+                    $qx = $ix0 + $x - $sm[0]; $qy = $iy0 + $y - $sm[1];
+                    $sa *= ($qx >= 0 && $qy >= 0 && $qx < $sm[2] && $qy < $sm[3]) ? $sm[4][$qy * $sm[2] + $qx] : $sm[5];
                 }
-                Raster::mezclar($R, $G, $B, $A, $fl + $x, $r, $g, $b, $sa, $st->bm);
+                Raster::mezclar($R, $G, $B, $A, $fl + $x, $r, $g, $b, $sa, $bm);
             }
         }
-        if ($L !== $this->L) $this->componer($this->L, $L, 1.0, 'Normal', $st->clip, null);
+        if ($L !== $this->L) $this->componer($this->L, $L, 1.0, $bm === $st->bm ? 'Normal' : $st->bm, $st->clip, $sm === null ? $st->sm : null);
     }
 
     private function ponerReducida(array $s, int $x0, int $y0, int $w, int $h, bool $flipX, bool $flipY, bool $inv): void {
@@ -1596,7 +1688,7 @@ final class Interp {
         if ($inv === null) return null;
         if ($tipo >= 4 && $tipo <= 7) {
             if (!$sh instanceof Stm) return null;
-            $p = Malla::pintor($this->pdf, $sh, $ctm, $x0, $y0, $w, $h, $cs);
+            $p = Malla::pintor($this->pdf, $sh, $ctm, $x0, $y0, $w, $h, $cs, self::$conCapas && $this->L->nat !== null ? $inv : null);
         } elseif ($tipo >= 1 && $tipo <= 3) {
             $dom = $tipo !== 1 ? null : (isset($d['Domain']) ? $this->nums($this->pdf->res($d['Domain'])) : [0.0, 1.0, 0.0, 1.0]);
             if ($tipo === 1) {
@@ -1637,7 +1729,7 @@ final class Interp {
         $f = $this->pdf->res($f);
         if (!$f instanceof Stm || (int)$this->pdf->res($f->d['FunctionType'] ?? 0) !== 4 || count($dom) !== 4) return null;
         $texto = $this->pdf->decodificar($f);
-        if (strlen($texto) * $v[2] * $v[3] < 1e9) return null;
+        if (strlen($texto) * $v[2] * $v[3] < 2e7) return null;
         $ran = $this->nums($this->pdf->res($f->d['Range'] ?? null));
         $s = Nucleo::pintar($texto, $this->nums($this->pdf->res($f->d['Domain'] ?? null)), $ran, $inv, $dom, $v, Paralelo::nucleos());
         return $s === null ? null : new PintorMuestras($s, intdiv(count($ran), 2), $v, $cs);
@@ -1657,6 +1749,11 @@ final class Interp {
 final class PintorMuestras {
     private array $filas = [];
     public function __construct(private string $s, private int $n, private array $v, private EspacioColor $cs) {}
+    /** Ver PintorCache. */
+    public function crudo(array $c): ?array {
+        [$x0, $y0, $w, $h] = $this->v;
+        return ($this->n === 3 && $this->cs->t === 'RGB' || $this->n === 1 && $this->cs->t === 'Gray') && $c[0] >= $x0 && $c[1] >= $y0 && $c[2] <= $x0 + $w && $c[3] <= $y0 + $h ? [$x0, $y0, $w, $h, $this->n, [$this->s]] : null;
+    }
     public function at(int $x, int $y): array {
         [$x0, $y0, $w, $h] = $this->v;
         $x -= $x0; $y -= $y0; $n = $this->n;
@@ -1690,6 +1787,7 @@ final class PintorFuncion {
 /** Un sombreado limitado por su /BBox y, si se usa como patrón, con su /Background donde no pinta. */
 final class PintorLimitado {
     public function __construct(private object $p, private array $inv, private ?array $bb, private ?array $fondo) {}
+    public function textura(): ?string { $t = Bloste::textura($this->p, PHP_INT_MAX); return $t === null ? null : Bloste::limita($t, $this->bb, $this->fondo); }
     public function at(int $x, int $y): array {
         $q = null;
         if ($this->bb !== null) {
@@ -1707,6 +1805,13 @@ final class PintorLimitado {
 final class PintorGradiente {
     private array $memo = [];
     public function __construct(private $f, private array $inv, private int $tipo, private array $co, private array $ext, private array $dom, private EspacioColor $cs) {}
+    private function color(int $k): array { return $this->memo[$k] ??= [...$this->cs->rgb(($this->f)([$this->dom[0] + $k / 2048.0 * ($this->dom[1] - $this->dom[0])])), 1.0]; }
+    /** Lo mismo que at(), para que lo haga el núcleo. */
+    public function textura(): string {
+        $c = [];
+        for ($k = 0; $k <= 2048; $k++) { $q = $this->color($k); $c[] = $q[0]; $c[] = $q[1]; $c[] = $q[2]; }
+        return Bloste::texDegradado($this->inv, $this->tipo, $this->co, $this->ext, pack('f*', ...$c));
+    }
     public function at(int $x, int $y): array {
         $i = $this->inv;
         $px = $x + 0.5; $py = $y + 0.5;
@@ -1745,6 +1850,6 @@ final class PintorGradiente {
         $s = min(1.0, max(0.0, $s));
         // el color cambia despacio: se guarda por milésimas de recorrido
         $k = (int)($s * 2048.0 + 0.5);
-        return $this->memo[$k] ??= [...$this->cs->rgb(($this->f)([$this->dom[0] + $k / 2048.0 * ($this->dom[1] - $this->dom[0])])), 1.0];
+        return $this->color($k);
     }
 }

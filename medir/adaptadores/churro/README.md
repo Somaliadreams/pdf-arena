@@ -14,7 +14,8 @@ verdad, y las páginas ligeras, que ya pinta Bloste, no pagan por ello.
 
 Quien no se lo crea tiene la [demostración de que no puede existir](IMPOSIBLE.md). Este README explica cómo funciona.
 
-Se registra en `arena.py` si hay `php` en el PATH; no hay nada que compilar antes.
+Se registra en `arena.py` si hay `php` en el PATH. `arena.py compilar` ejecuta `php churro.php --instalar`, que compila el motor
+nativo para esa máquina una sola vez. Sin ese paso funciona igual, pero lo compila cada vez que arranca.
 
 ## Aviso: genera y ejecuta código máquina
 
@@ -22,11 +23,13 @@ Desde la versión 2, «con chocolate», lo pesado no lo hace PHP directamente, s
 
 1. compila `Inflado.masa`, `Bloste.masa` y, si hay JPEG 2000, `Jpx.masa` (un C pequeño) y las funciones PostScript del PDF a **código ARM64**, con un compilador
    escrito en PHP (`Masa.php`);
-2. escribe con él un **ejecutable Mach-O temporal**, con su firma ad hoc hecha también en PHP (`Maquina.php`), en el
+2. escribe con él un **ejecutable Mach-O**, con su firma ad hoc hecha también en PHP (`Maquina.php`). Los de los tres `.masa` los
+   deja `--instalar` en `compilado/`, o en la carpeta que diga `-d churro.compilado=`; su nombre lleva la huella de los fuentes
+   y del compilador, así que uno de otra versión no se usa. Los de las funciones, y todos si no se ha instalado, van al
    directorio temporal del sistema;
-3. lo lanza con `proc_open`, habla con él por tuberías y borra el fichero en cuanto contesta o termina.
+3. lo lanza con `proc_open`, habla con él por tuberías y, si es temporal, lo borra en cuanto contesta o termina.
 
-No se descarga nada ni se usa ningún compilador, ensamblador ni `codesign`. El fuente de todo lo que se ejecuta está
+No se distribuye ningún binario: cada máquina compila el suyo. No se descarga nada ni se usa ningún compilador, ensamblador ni `codesign`. El fuente de todo lo que se ejecuta está
 en esta carpeta, salvo el de las funciones PostScript, que sale del PDF (`CHURRO_FUENTE=fichero` lo guarda para verlo).
 De la función solo pasan números y operadores conocidos, nunca texto del PDF.
 
@@ -39,14 +42,14 @@ la misma conformidad (68/68). Si el proceso nativo cae a mitad de una página, l
 |---|---|
 | `churro.php` | El adaptador, con el protocolo de `comun.h` |
 | `Pdf.php` | Xref clásica y por streams (y, si no sirve, se rehace recorriendo el fichero), object streams, Flate en streaming, árbol de páginas sin recursión y con control de ciclos |
-| `Filtros.php`, `Jpeg.php`, `Cifrado.php` | LZW, ASCII85, ASCIIHex, RunLength, CCITT G3 y G4; JPEG secuencial y progresivo; RC4, AES-128 y AES-256 con la contraseña vacía |
+| `Filtros.php`, `Jpeg.php`, `Cifrado.php` | LZW, ASCII85, ASCIIHex, RunLength, CCITT G3 y G4; JPEG secuencial y progresivo (las cabeceras en PHP; los barridos, la transformada y el color en Bloste, o las mismas cuentas en PHP); RC4, AES-128 y AES-256 con la contraseña vacía |
 | `Jpx.php`, `Jpx.masa`, `JpxPuro.php` | JPEG 2000 (T.800): cajas, paquetes y todas las progresiones en PHP; planos de bits, wavelet y color en Bloste, repartidos entre núcleos, o las mismas cuentas en PHP. Solo decodifica las resoluciones que se van a ver |
 | `Jbig2.php` | JBIG2 (T.88) entero: regiones genéricas, de refinamiento, de texto y de semitonos; aritmético, Huffman y MMR |
 | `Interp.php` | Estado gráfico, grupos (aislados o no, knockout), fusiones, máscaras, recortes, formularios, anotaciones, sombreados |
+| `Patrones.php`, `Malla.php` | Patrones de mosaico, sombreados y mallas (tipos 4 a 7). Los grupos, las fusiones, las máscaras suaves, los mosaicos, los degradados y las mallas los pinta Bloste en capas y lienzos suyos; si dentro hay algo que no sabe componer (un modo de fusión en un grupo sin aislar que a su vez se funde, o un grupo dentro de un knockout), la página se repite con las capas en PHP |
 | `Raster.php` | Rasterizador en PHP: cobertura por área con signo, trazos, uniones, remates y guiones |
-| `Color.php`, `Imagen.php`, `Capas.php` | Espacios de color, imágenes y contenido opcional |
+| `Color.php`, `Imagen.php`, `Capas.php` | Espacios de color, imágenes y contenido opcional. Las muestras se quedan en Bloste, y cada franja saca de ellas sus píxeles; una imagen que se repite se lee una vez |
 | `Glifos.php`, `Fuente.php` | TrueType, CFF, Type 1, Type 3 y Type 0, con sus codificaciones y CMaps |
-| `Patrones.php`, `Malla.php` | Patrones de mosaico y mallas (tipos 4 a 7) |
 | `Funcion.php`, `Bucle.php` | Funciones 0, 2, 3 y 4 en PHP |
 | `Masa.php`, `Maquina.php` | El compilador a ARM64 y el paso de código a proceso |
 | `Nucleo.php` | Funciones PostScript a código nativo |

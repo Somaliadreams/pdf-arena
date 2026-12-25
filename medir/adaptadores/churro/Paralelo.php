@@ -77,6 +77,10 @@ final class Paralelo {
 final class PintorCache {
     private array $filas = [];
     public function __construct(private array $datos, private int $x0, private int $y0, private int $w, private int $h) {}
+    /** Todo de una vez, si cubre la caja: [x, y, ancho, alto, números por píxel, trozos]. */
+    public function crudo(array $c): ?array {
+        return $c[0] >= $this->x0 && $c[1] >= $this->y0 && $c[2] <= $this->x0 + $this->w && $c[3] <= $this->y0 + $this->h ? [$this->x0, $this->y0, $this->w, $this->h, 4, $this->datos] : null;
+    }
     public function at(int $x, int $y): array {
         $y -= $this->y0;
         $x -= $this->x0;

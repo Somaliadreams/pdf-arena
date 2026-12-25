@@ -1,6 +1,6 @@
 // Generado por medir/interactividad.py web: no editar a mano.
 window.ARENA_INTERACTIVIDAD = {
- "generado": "2026-12-25",
+ "generado": "2026-12-26",
  "maquina": "Apple M1 Pro, 32 GB",
  "repo": "https://github.com/devruso-php-caca/pdf-arena",
  "lista": "https://github.com/devruso-php-caca/pdf-arena/blob/main/medir/internet_lista.json",
@@ -334,6 +334,13 @@ window.ARENA_INTERACTIVIDAD = {
    "nombre": "lectorJavaPhpero 1.0.0",
    "nota": "motor propio a medias: PHP lee el PDF y Java lo dibuja",
    "autor": "2mandos1neurona",
+   "emoji": null
+  },
+  {
+   "id": "pelicanopdf",
+   "nombre": "PelicanoPDF 0.1.0",
+   "nota": "deriva de H1st0ry, en Rust; imágenes por filas",
+   "autor": "byneur",
    "emoji": null
   },
   {
@@ -2338,6 +2345,54 @@ window.ARENA_INTERACTIVIDAD = {
    },
    "abrir": 69.42,
    "zoom1000": 148.0,
+   "estados": {
+    "scroll": "ok",
+    "zoom": "ok",
+    "gigante": "ok"
+   },
+   "dibujo": {}
+  },
+  "pelicanopdf": {
+   "inter": 0.865,
+   "ms": {
+    "pasar": 3.96,
+    "abrir": 6.68,
+    "ampliar": 9.76,
+    "scroll": 2.08,
+    "salto": 2.25,
+    "zoom": 5.77,
+    "gigante": 261.41
+   },
+   "p90": {
+    "pasar": 12.52,
+    "abrir": 24.15,
+    "ampliar": 29.03
+   },
+   "malas": {
+    "pasar": [
+     0,
+     575
+    ],
+    "abrir": [
+     0,
+     57
+    ],
+    "ampliar": [
+     1,
+     60
+    ]
+   },
+   "notas": {
+    "pasar": 0.8842,
+    "abrir": 0.8268,
+    "ampliar": 0.7519,
+    "scroll": 0.9878,
+    "salto": 1.0,
+    "zoom": 1.0,
+    "gigante": 1.0
+   },
+   "abrir": 0.67,
+   "zoom1000": 2.22,
    "estados": {
     "scroll": "ok",
     "zoom": "ok",

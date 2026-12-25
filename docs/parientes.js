@@ -160,6 +160,14 @@ window.ARENA_PARIENTES = {
     "que": "el analizador del PDF",
     "prueba": "https://github.com/ikurotime/blood-pdf/blob/8062fdb0929d217e2cb8e64684f9dde87f600bfd/README.md"
    }
+  ],
+  "pelicanopdf": [
+   {
+    "de": "h1st0ry",
+    "tipo": "deriva",
+    "que": "Parte de H1st0ry PDF 0.1.6: todo el motor menos el dibujo de imágenes",
+    "prueba": "https://github.com/byneur/pelicanopdf/blob/daeaaed937a3e1ec5a46a0e0696e53ec631e9f03/NOTICE.md"
+   }
   ]
  }
 };

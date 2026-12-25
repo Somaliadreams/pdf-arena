@@ -890,6 +890,7 @@
     },
 
     notasEst: {
+      puntillista: "La version 5 (PR n° 100), c'est KriptaPDF à l'intérieur, et elle encaisse la même chose : 125 des 127 cas et le fuzzing, 150/150. Les deux mêmes lui résistent, resaltado_lista et bbox_repetida, où elle demande plus de 10 Go, car elle garde chaque lecture d'une liste répétée jusqu'à la fin de la page.",
       sangria: "La v0.1.1 (PR n° 76) tient sur les 74 cas d'alors et au fuzzing (150/150). De la revue, sans cas dédié pour l'instant : une chaîne de fonctions de type 3 dont les nombreux morceaux sont tous la suivante est chargée en entier à chaque fois et grossit sans limite (res.blood), et un JPEG 2000 ou un JPEG progressif qui prétendent mesurer 32 000 pixels de côté réservent des gigaoctets sans regarder combien de données ils apportent.",
       teseo: "Il se fige sur diccionario_ancho (400 000 noms dans les ressources de la page).",
       tinta: "La v0.4.0 corrige guion_q et clip_hondo. Il plante (SIGABRT, débordement de pile) sur smask_recursiva, le cas qui le vise : il cherche les ressources du groupe d'une SMask dans celles de la page et, si les deux donnent le même nom à leur ExtGState, il y rentre sans fin. Il manque de mémoire sur guion_lejano (il découpe toute la ligne en tirets, même hors de la page) et se fige sur motas_colores et puntos_grosor, un million de points chacun. Il manque aussi de mémoire sur guion_absurdo.",

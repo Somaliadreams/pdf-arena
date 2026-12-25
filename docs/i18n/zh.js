@@ -900,6 +900,7 @@
     },
 
     notasEst: {
+      puntillista: "第 5 版（PR 100）内核就是 KriptaPDF，抗压能力也一样：127 个用例扛住 125 个，模糊测试 150/150。难倒它的还是那两个：resaltado_lista 和 bbox_repetida，内存超过 10 GB，因为重复列表的每次读取结果都保留到页面结束。",
       sangria: "v0.1.1（PR #76）扛住了全部 当时的 74 个用例和 fuzzing（150/150）。审查中发现、尚无专门用例：一串 3 型函数，每个的许多段都是下一个函数，它每次都完整加载，内存无上限地增长（res.blood）；自称边长 32,000 像素的 JPEG 2000 或渐进式 JPEG 会让它直接分配好多 GB，而不看实际有多少数据。",
       teseo: "会卡死在 diccionario_ancho（页面资源里有 400,000 个名称）。",
       tinta: "v0.4.0 修好了 guion_q 和 clip_hondo。在专门针对它的 smask_recursiva 上崩溃（SIGABRT，栈溢出）：它到页面的资源里去找 SMask 组的资源，要是两边的 ExtGState 同名，就没完没了地重入。在 guion_lejano 上爆内存（整条线都切成短划，连页面外的部分也不放过），在 motas_colores 和 puntos_grosor（各一百万个点）上卡死。另外在 guion_absurdo 上耗尽内存。",

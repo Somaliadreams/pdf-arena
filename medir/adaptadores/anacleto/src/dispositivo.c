@@ -262,6 +262,8 @@ typedef struct {
     int es_malla5;
     int hay_fondo;
     float fondo[3];
+    int hay_bbox;
+    Rect bbox;
     Matriz matriz;
 } SombraGuardada;
 
@@ -292,6 +294,7 @@ typedef struct {
     int profundidad;
     Color color_base;  // color del espacio base para un patrón incoloro
     int sin_color;
+    int sin_color_activo;
 } CtxCelda;
 
 // Un patrón de mosaico construido desde su objeto PDF. El contenido
@@ -2350,6 +2353,7 @@ static void rellenar(void *base, const RutaContenido *r, int regla, Color color,
     if (d->saltar) return;  // contenido de una textura ya dibujada
     Estado *e = estado_actual(d);
     if (!d->destino || !r) return;
+    if (d->celda.sin_color_activo) color = d->celda.color_base;
     int en_ko = ko_activo(d);
     if (r->n == 5 && !en_ko && !d->circ_activo && !d->guion_activo && !d->punto_activo &&
         !d->ult_circ_valido &&
@@ -3359,6 +3363,7 @@ static void trazar(void *base, const RutaContenido *r, Color color, double opaci
     if (d->saltar) return;  // contenido de una textura ya dibujada
     Estado *e = estado_actual(d);
     if (!d->destino || !r) return;
+    if (d->celda.sin_color_activo) color = d->celda.color_base;
     int en_ko = ko_activo(d);
     if (!en_ko && r->n == 2 && r->seg[0].tipo == SEG_MOVER && r->seg[1].tipo == SEG_LINEA &&
         r->seg[0].p0.x == r->seg[1].p0.x && r->seg[0].p0.y == r->seg[1].p0.y) {
@@ -4016,8 +4021,10 @@ static void texto(void *base, const Texto *t, const Clip *clip) {
     int texto_subpx =
         (!compuesta && !dif_o && fg && !recorta && (rellena || traza) && s1 < 1.0 && s2 < 1.0);
 
-    Color c_relleno = color_con_alfa(t->color, e->opacidad_relleno);
-    Color c_trazo = color_con_alfa(t->color, e->opacidad_trazo);
+    Color c_relleno = color_con_alfa(d->celda.sin_color_activo ? d->celda.color_base : t->color,
+                                     e->opacidad_relleno);
+    Color c_trazo = color_con_alfa(d->celda.sin_color_activo ? d->celda.color_base : t->color,
+                                   e->opacidad_trazo);
 
     // Fuentes compuestas: reutiliza CMap, CIDToGIDMap y WMode guardados.
     const PdfObj *df_comp =
@@ -4654,6 +4661,8 @@ static SombraGuardada *sombra_de_objeto(DispositivoAnacleto *d, const PdfObj *ob
     g->es_malla5 = def.tipo == SOMBRA_MALLA_RETICULA;
     g->hay_fondo = 0;
     memset(g->fondo, 0, sizeof g->fondo);
+    g->hay_bbox = rect_de_array(pdf_dict_get(obj, "BBox"), &g->bbox) &&
+                  !rect_vacio_p(g->bbox) && rect_finito(g->bbox);
     const PdfObj *bg = pdf_dict_get(obj, "Background");
     if (bg && pdf_tipo(bg) == PDF_ARRAY && pdf_array_len(bg) >= def.ncomp) {
         double comp[SOMBRA_MAX_COMP] = {0};
@@ -4722,6 +4731,12 @@ static void sombreado_interno(DispositivoAnacleto *d, const Sombreado *s,
     if (rect_vacio_p(area)) return;
     SombraGuardada *g = sombra_de_objeto(d, s->objeto);
     if (!g) return;
+    Matriz m_base = matriz_mul(g->matriz, matriz_mul(s->matriz, matriz_lienzo(d, e)));
+    if (g->hay_bbox) {
+        Rect bb_dev = caja_transformada(g->bbox, m_base);
+        area = rect_interseca(area, rect_trasladar(bb_dev, d->origen.x, d->origen.y));
+        if (rect_vacio_p(area)) return;
+    }
     int en_ko = ko_activo(d);
     int clip_rect = clip_todo_rect_alineado(clip, e->ctm);
     if (!clip_rect || en_ko) {
@@ -4730,7 +4745,6 @@ static void sombreado_interno(DispositivoAnacleto *d, const Sombreado *s,
                                 1.0f, op_sombreado_cb, &o);
         return;
     }
-    Matriz m_base = matriz_mul(g->matriz, matriz_mul(s->matriz, matriz_lienzo(d, e)));
     int n_in = (int)pdf_num(pdf_dict_get(s->objeto, "ShadingType"), 0) == 1 ? 2 : 1;
     EvalSombra ev = {g->funcion, g->ncomp, n_in};
     marcar_sucio(d, area);
@@ -5352,7 +5366,15 @@ static void celda_pintar(void *ctx, const Patron *hijo, Matriz m, Rect region) {
     dispositivo_guardar(&d->base);
     if (d->n_estado <= base_n) return;
     Estado *e = estado_actual(d);
-    if (c->sin_color) e->relleno = c->color_base;  // el patrón incoloro usa el color base
+    int prev_inc = c->sin_color_activo;
+    Color prev_col = c->color_base;
+    if (c->sin_color) {
+        e->relleno = c->color_base;
+        e->trazo = c->color_base;
+        c->sin_color_activo = 1;
+    } else {
+        c->sin_color_activo = 0;
+    }
     // El contenido de la celda se interpreta como si su matriz fuese la CTM:
     // m va del espacio del patrón al del lienzo y se deshace la traslación del
     // origen para volver al espacio de dispositivo.
@@ -5363,6 +5385,8 @@ static void celda_pintar(void *ctx, const Patron *hijo, Matriz m, Rect region) {
     contenido_ejecutar_bytes(d->doc, datos, n, (PdfObj *)recursos, &d->base, d, NULL);
     PERFIL(PERFIL_PATRONES, perfil_ns_desde(t0));
     c->profundidad--;
+    c->sin_color_activo = prev_inc;
+    c->color_base = prev_col;
     // Un contenido desequilibrado no debe dejar estados colgando.
     while (d->n_estado > base_n) dispositivo_restaurar(&d->base);
 }
@@ -8563,6 +8587,110 @@ static double dispositivo_escala(void *base) {
     return (isfinite(s) && s > 0.0) ? s : 1.0;
 }
 
+typedef struct {
+    const RutaContenido *r;
+    Color color;
+    double opacidad;
+    double grosor_u;
+    int extremo;
+    int union_;
+    double inglete;
+    const double *guion_u;
+    int n_guion;
+    double fase_u;
+    Matriz ctm;
+} OpTrazarCtmCtx;
+
+static void trazar_ctm(void *base, const RutaContenido *r, Color color,
+                       double opacidad, double grosor_u, int extremo, int union_,
+                       double inglete, const double *guion_u, int n_guion,
+                       double fase_u, Matriz ctm, const Clip *clip);
+
+static void op_trazar_ctm_cb(DispositivoAnacleto *d, void *ctx) {
+    const OpTrazarCtmCtx *o = (const OpTrazarCtmCtx *)ctx;
+    trazar_ctm(d, o->r, o->color, o->opacidad, o->grosor_u, o->extremo,
+               o->union_, o->inglete, o->guion_u, o->n_guion, o->fase_u, o->ctm,
+               NULL);
+}
+
+static void trazar_ctm(void *base, const RutaContenido *r, Color color,
+                       double opacidad, double grosor_u, int extremo, int union_,
+                       double inglete, const double *guion_u, int n_guion,
+                       double fase_u, Matriz ctm, const Clip *clip) {
+    DispositivoAnacleto *d = (DispositivoAnacleto *)base;
+    if (d->saltar) return;
+    Estado *e = estado_actual(d);
+    if (!d->destino || !r) return;
+    if (d->celda.sin_color_activo) color = d->celda.color_base;
+    Matriz inv;
+    if (!matriz_inversa_d(ctm, &inv)) {
+        double sc = fmax(hypot(ctm.a, ctm.b), hypot(ctm.c, ctm.d));
+        trazar(base, r, color, opacidad, grosor_u * sc, extremo, union_, inglete,
+               guion_u, n_guion, fase_u, clip);
+        return;
+    }
+    circ_flush(d);
+    d->ult_circ_valido = 0;
+    int en_ko = ko_activo(d);
+    int clip_rect = clip_todo_rect_alineado(clip, e->ctm);
+    double esc_max = fmax(hypot(ctm.a, ctm.b), hypot(ctm.c, ctm.d)) * matriz_escala(e->ctm);
+    double lim_ing = (union_ == UNION_MITER && isfinite(inglete) && inglete > 1.0)
+                         ? fmin(inglete, 1000.0)
+                         : 1.0;
+    double margen = grosor_u * esc_max * 0.5 * lim_ing + 2.0;
+    Rect caja = caja_transformada(r->caja, e->ctm);
+    if (rect_vacio_p(caja)) return;
+    caja = (Rect){caja.x0 - margen, caja.y0 - margen, caja.x1 + margen, caja.y1 + margen};
+    Rect area = rect_interseca(caja, recorte_operacion(d, e, clip));
+    if (rect_vacio_p(area)) return;
+    if (!clip_rect || en_ko) {
+        float op = (float)(opacidad < 0.0 ? 0.0 : (opacidad > 1.0 ? 1.0 : opacidad));
+        OpTrazarCtmCtx o = {r, color, en_ko ? 1.0 : opacidad, grosor_u, extremo,
+                            union_, inglete, guion_u, n_guion, fase_u, ctm};
+        operar_con_mascara_o_ko(d, e, clip, area, !clip_rect, en_ko,
+                                en_ko ? op : 1.0f, op_trazar_ctm_cb, &o);
+        return;
+    }
+    Ruta *ruta = ruta_nueva();
+    if (!ruta) {
+        anotar_error(d, A_ERR_MEMORIA, "trazar_ctm");
+        return;
+    }
+    for (size_t i = 0; i < r->n; i++) {
+        const Segmento *s = &r->seg[i];
+        Punto p0 = matriz_aplica(inv, s->p0);
+        switch (s->tipo) {
+            case SEG_MOVER:
+                ruta_mover(ruta, p0.x, p0.y);
+                break;
+            case SEG_LINEA:
+                ruta_linea(ruta, p0.x, p0.y);
+                break;
+            case SEG_CURVA: {
+                Punto p1 = matriz_aplica(inv, s->p1);
+                Punto p2 = matriz_aplica(inv, s->p2);
+                ruta_curva(ruta, p0.x, p0.y, p1.x, p1.y, p2.x, p2.y);
+                break;
+            }
+            case SEG_CERRAR:
+                ruta_cerrar(ruta);
+                break;
+        }
+    }
+    Color c = color_con_alfa(color, opacidad);
+    Matriz m_dev = matriz_mul(ctm, matriz_lienzo(d, e));
+    Rect dst_area = rect_trasladar(area, -d->origen.x, -d->origen.y);
+    Pintor *p = pincel_preparar(d, m_dev, c, grosor_u, guion_u, n_guion, fase_u, dst_area);
+    if (p) {
+        pintor_extremo(p, (TipoExtremo)extremo);
+        pintor_union(p, (TipoUnion)union_);
+        pintor_limite_miter(p, inglete);
+        marcar_sucio(d, area);
+        pintor_trazar(p, ruta);
+    }
+    ruta_libre(ruta);
+}
+
 static void dispositivo_grupo_knockout_cb(void *base, int k) {
     dispositivo_siguiente_grupo_knockout((DispositivoAnacleto *)base, k);
 }
@@ -8580,6 +8708,7 @@ static const Dispositivo VTABLE = {
     .saltando = dispositivo_saltando,
     .escala_dispositivo = dispositivo_escala,
     .grupo_knockout = dispositivo_grupo_knockout_cb,
+    .trazar_ctm = trazar_ctm,
 };
 
 Dispositivo *dispositivo_nuevo(Lienzo *lienzo, Pool *pool) {

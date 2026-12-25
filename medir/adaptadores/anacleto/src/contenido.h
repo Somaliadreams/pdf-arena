@@ -157,6 +157,12 @@ typedef struct Dispositivo {
     // Opcional: activa (k != 0) o desactiva (k == 0) el modo knockout para el
     // grupo de relleno+trazo (B/B*/b/b*) con transparencia (ISO 32000-1 §11.7.4.4).
     void (*grupo_knockout)(void *ctx, int k);
+    // Opcional: trazo con CTM anisotrópica o inclinada (ISO 32000-1 §8.4.3.2);
+    // recibe grosor y guiones en espacio de usuario junto con la CTM vigente.
+    void (*trazar_ctm)(void *ctx, const RutaContenido *ruta, Color color,
+                       double opacidad, double grosor_u, int extremo, int union_,
+                       double inglete, const double *guion_u, int n_guion,
+                       double fase_u, Matriz ctm, const Clip *clip);
 } Dispositivo;
 
 // ------------------------------------------------------------------ límites

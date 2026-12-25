@@ -1811,18 +1811,30 @@ static void pinta(Interprete *it, int rellena, int traza, int cierra, int regla)
             it->disp->rellenar(it->ctx, &it->camino, regla, e->relleno, e->opacidad_r,
                                &clip);
         if (traza && it->disp->trazar) {
-            double sc = escala_ctm_trazo(e->ctm);
-            double g_esc[16];
-            const double *gp = e->n_guion ? e->guion : NULL;
-            double fase = e->fase;
-            if (gp && sc != 1.0) {
-                for (int gi = 0; gi < e->n_guion; gi++) g_esc[gi] = e->guion[gi] * sc;
-                gp = g_esc;
-                fase *= sc;
+            double n1 = hypot(e->ctm.a, e->ctm.b);
+            double n2 = hypot(e->ctm.c, e->ctm.d);
+            int deforme = (n1 > 0.0 && n2 > 0.0) &&
+                          (fabs(e->ctm.a * e->ctm.c + e->ctm.b * e->ctm.d) > 1e-4 * n1 * n2 ||
+                           fabs(n1 - n2) > 1e-4 * fmax(n1, n2));
+            if (deforme && it->disp->trazar_ctm) {
+                it->disp->trazar_ctm(it->ctx, &it->camino, e->trazo, e->opacidad_t,
+                                     e->grosor, e->extremo, e->union_, e->inglete,
+                                     e->n_guion ? e->guion : NULL, e->n_guion,
+                                     e->fase, e->ctm, &clip);
+            } else {
+                double sc = escala_ctm_trazo(e->ctm);
+                double g_esc[16];
+                const double *gp = e->n_guion ? e->guion : NULL;
+                double fase = e->fase;
+                if (gp && sc != 1.0) {
+                    for (int gi = 0; gi < e->n_guion; gi++) g_esc[gi] = e->guion[gi] * sc;
+                    gp = g_esc;
+                    fase *= sc;
+                }
+                it->disp->trazar(it->ctx, &it->camino, e->trazo, e->opacidad_t,
+                                 e->grosor * sc, e->extremo, e->union_, e->inglete,
+                                 gp, e->n_guion, fase, &clip);
             }
-            it->disp->trazar(it->ctx, &it->camino, e->trazo, e->opacidad_t,
-                             e->grosor * sc, e->extremo, e->union_, e->inglete,
-                             gp, e->n_guion, fase, &clip);
         }
     }
     if (grupo) {

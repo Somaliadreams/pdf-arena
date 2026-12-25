@@ -970,10 +970,10 @@ static void prueba_pdf_iso_wave1c(void) {
         // Rellenos: 3 (A,B,C) + 2 (SM) + 1 (B) + 2 (P_AnyOn, P_VEV) = 8.
         comprueba(&g, g.n_rellenar == 8, "ocmd+capa_xobject: solo OCMD/XObjects visibles dibujan");
         comprueba(&g, g.n_imagen == 0, "capa_xobject: imagen con /OC OFF se omite");
-        // vertical_tj: primer glifo en y=-224, segundo tras -3000 -> y=376 (x sigue siendo 100..).
+        // vertical_tj: primer glifo en y=-224, avance wy=-200 y ajuste -3000 (+600) -> y=176.
         comprueba(&g, g.n_textos == 2 && cerca(g.textos[0].f, -224) &&
-                          cerca(g.textos[1].f, 376),
-                  "vertical_tj: ajuste -3000 en Identity-V desplaza Y en +600");
+                          cerca(g.textos[1].f, 176),
+                  "vertical_tj: ajuste -3000 y avance wy=-200 en Identity-V dejan Y en 176");
         pdf_pagina_libre(pag);
     }
     pdf_cerrar(doc);

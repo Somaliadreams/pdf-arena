@@ -929,7 +929,7 @@
       centollo: "v1.5.0 扛住全部 当时的 74 个用例，fuzzing 150/150：修好了击倒 1.4.0 的两个用例 indexed_ciclo 和 cadena_repetida。审查中记下、但没有用例的：带微小虚线的描边会先加宽再存起来，最多 4096 条，而且不计算占用（src/native/draw/deferred.rs）；一百条、每条 60,000 段的描边会用到 4.2 GB，不过那一页也会卡死成熟的引擎。",
       zigzagpdf: "v0.1.5（PR #71）扛住 当时的 74 个用例中的 71 个，fuzzing 150/150。它倒在从它的审查中得出的用例上：一张宽度只有一个像素、TIFF 预测器却自称有 32 个颜色分量的图像会让它崩溃（减法减到了行外；image.zig:331）。只在代码里读到、没有用例的：如果 /Encrypt 字典放在 object stream 里，它会留着指向之后被释放的内存的名字（crypt.zig:85）。剩下的只是开销问题：在 knockout 组里，带透明度的元素会画两遍，嵌套时每一层工作量翻倍。另外在 trailer_miles 上卡死。另外在 patron_propio 上卡死。",
       thorpedf: "模糊测试全部扛住（150/150），当时的 74 个用例中扛住 71 个：在 union_enorme 中，UBSan 发现它把一个放不下的坐标转换成整数（thp_trazador_2d.c:2268），普通构建下没有动静。另外，在真实 PDF 语料库的 815 页中有 36 页会崩溃。审查时记下的：带 z 缩写的 ASCII85，以及嵌套的 Form。在 UBSan 下，它还倒在 guion_absurdo 上，普通版本里不声不响。另外在 patron_propio 上崩溃。",
-      darkline: "v1.5.16（PR #94）扛住了 127 个用例中的 124 个以及模糊测试（150/150）。难倒它的三个都出在平铺图案绘制器（render/tiling/cell.rs）：单元里叠放许多不透明图形时工作量呈指数增长；两万个就会栈溢出；遇到极窄极高的单元时几乎永远遍历不完。",
+      darkline: "v1.5.18（PR 101）扛住了全部 127 个用例和模糊测试（150/150）。曾难倒 1.5.16 的三个用例都出自它的平铺图案绘制器，现在都解决了：单元格里堆叠的图形改用有上限的栈处理，极窄的单元格则限制了步数。",
       "reader-core": "v0.5.1（PR 96）扛住了 127 个用例中的 123 个和模糊测试（150/150）。难倒它的四个用例都来自对它的审查：层层展开的嵌套函数数组（funciones_listas，work_limits.rs）和数百万个打开的标记（marcas_abiertas）会让它卡死；被数千个 `q` 复制的超长颜色（color_largo），以及平铺图案里延伸到十亿点之外的虚线（guiones_mosaico，pdf_fast.rs），会耗尽它的内存。",
       ghostscript: "在 fuente_directa（一个直接字体，/W 有二十五万个条目，外加一百万个 `Tf`）上卡死：每次 `Tf` 都重新读取字体。另外在 guion_absurdo 上卡死。",
       pdfium: "在 fase_guion（相位长达 36 位数字的虚线）上卡死。另外在 capas_ciclo 上卡死。另外在 patron_propio 上卡死。另外在 form_doble 上耗尽内存。",

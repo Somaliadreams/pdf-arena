@@ -628,6 +628,7 @@
       h1st0ry: 'Rust 自研引擎，零依赖',
       cobolpdf: "COBOL 自研引擎",
       bloodpdf: "Blood 自研引擎",
+      lectorjavaphpero: "自研引擎，一人一半：PHP 读 PDF，Java 来画",
       sangria: "Blood 自研引擎，零依赖",
       gopdf: '纯 Go 自研引擎，不用 cgo',
       zigzagpdf: 'Zig 自研引擎',
@@ -696,6 +697,7 @@
         '- **[Corchete](https://github.com/Gmarcoel/corchete)**：用 Brainfuck 写的阅读器，不用 MuPDF 也不用 PDFium：Python 生成器写出程序（3.6 GB），程序读取 PDF、解析颜色、字体和着色并绘制页面，再由自带的翻译器转成 C 运行。它只用八条指令，但并不是纯 Brainfuck：乘法、除法和一部分内存访问写成标记（在普通解释器里什么也不计算的序列），由翻译器替换成 C 运算。仓库包含 Python 生成器、未压缩并分成 71 个可用 SHA-256 校验的块的 Brainfuck，以及宿主。宿主不解析也不改写 PDF：能走经典方式就走经典方式，否则就通过范围协议读取原文件。`construir.sh` 组装并校验这些块、翻译程序并编译引擎和宿主。按 `medir/arena.py` 里固定的 commit 克隆。',
         '- **ASSCII**（作者 [@LarryWalters_](https://x.com/LarryWalters_)）：一款恶搞阅读器，C 写的，基于 MuPDF 1.28.7，在 `medir/adaptadores/asscii/`。MuPDF 负责解释页面，再由一个自制设备把它转成 80 × 40 个 ASCII 字符，每个字符两种 ANSI 256 色；从头到尾不光栅化。为了参赛，每个字符用它的 8 × 8 字形画出来再放大到 1000 px，所以它所有测试都是 N/A：这是 ASCII 艺术，不是页面的图像。',
         '- **[BloodPDF](https://github.com/ikurotime/blood-pdf)**：用 Blood 0.0.19（MIT）自研引擎，不依赖 MuPDF 或 PDFium；解析器基于 Anomaly 的 `pkg/pdf`（MIT），并加入 RC4/AES-128 加密和限制，唯一依赖是 Anomaly 的 `pkg/image`（MIT，用于 JPEG）。CMake 从固定提交下载源码，并用 Blood 0.0.19（PATH 中的版本或 GitHub 官方二进制，SHA-256 已固定）编译；其 `bloodpdf` 二进制本身就是适配器。它的 CCITT 解码器和曲面片网格移植自 Anacleto（MIT），JPEG 2000 和 JBIG2 解码器移植自 pdf.js（Apache-2.0）。使用所有核心绘制。它为本竞技场的活儿准备了快速路径，其中三条（超过 200,000 段的 path、重复的裁剪和零散的点）没有检查全部条件：出了这里，可能会丢掉一部分图形。未嵌入的 14 种标准字体用其真实度量以方框近似。',
+        '- **[lectorJavaPhpero](medir/adaptadores/lectorjavaphpero/README.md)**：自研引擎，不依赖 MuPDF 或 PDFium，也没有任何依赖，由 PHP 和 Java 分工，谁也离不开谁：PHP 打开文档（xref、对象、加密、页面和字体），Java 解释内容并绘制，每个对象、每个字母都通过管道向 PHP 要。测量时两个进程一起算：时间包含启动 Java 虚拟机。绘制时用上所有核心。',
         '',
       ].join('\n'),
     },
@@ -902,6 +904,7 @@
     },
 
     notasEst: {
+      lectorjavaphpero: "扛住了全部 127 个用例和模糊测试（150/150）。审查中发现、暂时还没有专门用例、单独试过的问题：遇到 2^28 行却没有数据的 CCITT 图像会卡死（Xpdf 也是），遇到不导出任何符号的 JBIG2 字典会卡死（PDFium 和 Poppler 也是），遇到由三千万个“<<”组成的对象也会卡死（Poppler 和 Xpdf 也是）；遇到串联四层 RunLength 的对象流，或 2^24 列的预测器，会耗尽内存。最后这两种，成熟阅读器立刻就收手。",
       puntillista: "第 5 版（PR 100）内核就是 KriptaPDF，抗压能力也一样：127 个用例扛住 125 个，模糊测试 150/150。难倒它的还是那两个：resaltado_lista 和 bbox_repetida，内存超过 10 GB，因为重复列表的每次读取结果都保留到页面结束。",
       sangria: "v0.1.1（PR #76）扛住了全部 当时的 74 个用例和 fuzzing（150/150）。审查中发现、尚无专门用例：一串 3 型函数，每个的许多段都是下一个函数，它每次都完整加载，内存无上限地增长（res.blood）；自称边长 32,000 像素的 JPEG 2000 或渐进式 JPEG 会让它直接分配好多 GB，而不看实际有多少数据。",
       teseo: "会卡死在 diccionario_ancho（页面资源里有 400,000 个名称）。",

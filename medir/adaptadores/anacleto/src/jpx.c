@@ -1145,7 +1145,7 @@ static void tc_free(TileComp *tc) {
 
 static AEstado tc_init(TileComp *tc, int64_t tx0, int64_t ty0, int64_t tx1, int64_t ty1,
                        const CompSiz *csiz, const CodParams *cod, const QcdParams *qcd,
-                       uint8_t roishift, uint64_t *total_cblks) {
+                       uint8_t roishift, uint64_t *total_cblks, uint64_t max_cblks) {
     memset(tc, 0, sizeof *tc);
     tc->cod = *cod;
     tc->qcd = *qcd;
@@ -1248,7 +1248,7 @@ static AEstado tc_init(TileComp *tc, int64_t tx0, int64_t ty0, int64_t tx1, int6
                 continue;
             }
             uint64_t ncb = (uint64_t)sb->num_cbx * (uint64_t)sb->num_cby;
-            if (ncb > JPX_MAX_CBLKS - *total_cblks) return A_ERR_LIMITE;
+            if (ncb > max_cblks - *total_cblks) return A_ERR_LIMITE;
             *total_cblks += ncb;
 
             sb->cblks = a_calloc((size_t)ncb, sizeof(Cblk));
@@ -2117,8 +2117,9 @@ static void idwt_1d_97(float *line, int n, int cas, float *tmp) {
     memcpy(line, tmp, (size_t)n * sizeof(float));
 }
 
-static AEstado idwt_2d_53(int32_t *buf, int stride, const TileComp *tc) {
-    int max_dim = (int)i64_max(tc->x1 - tc->x0, tc->y1 - tc->y0);
+static AEstado idwt_2d_53(int32_t *buf, int stride, const TileComp *tc, int max_r) {
+    int max_dim = (int)i64_max(tc->res[max_r].x1 - tc->res[max_r].x0,
+                               tc->res[max_r].y1 - tc->res[max_r].y0);
     if (max_dim <= 0) return A_OK;
     int32_t *line = a_malloc((size_t)max_dim * sizeof(int32_t));
     int32_t *tmp = a_malloc((size_t)max_dim * sizeof(int32_t));
@@ -2127,7 +2128,7 @@ static AEstado idwt_2d_53(int32_t *buf, int stride, const TileComp *tc) {
         free(tmp);
         return A_ERR_MEMORIA;
     }
-    for (int r = 1; r <= tc->nlevels; r++) {
+    for (int r = 1; r <= max_r; r++) {
         Resolution *res = &tc->res[r];
         int rw = (int)(res->x1 - res->x0);
         int rh = (int)(res->y1 - res->y0);
@@ -2146,8 +2147,9 @@ static AEstado idwt_2d_53(int32_t *buf, int stride, const TileComp *tc) {
     return A_OK;
 }
 
-static AEstado idwt_2d_97(float *buf, int stride, const TileComp *tc) {
-    int max_dim = (int)i64_max(tc->x1 - tc->x0, tc->y1 - tc->y0);
+static AEstado idwt_2d_97(float *buf, int stride, const TileComp *tc, int max_r) {
+    int max_dim = (int)i64_max(tc->res[max_r].x1 - tc->res[max_r].x0,
+                               tc->res[max_r].y1 - tc->res[max_r].y0);
     if (max_dim <= 0) return A_OK;
     float *line = a_malloc((size_t)max_dim * sizeof(float));
     float *tmp = a_malloc((size_t)max_dim * sizeof(float));
@@ -2156,7 +2158,7 @@ static AEstado idwt_2d_97(float *buf, int stride, const TileComp *tc) {
         free(tmp);
         return A_ERR_MEMORIA;
     }
-    for (int r = 1; r <= tc->nlevels; r++) {
+    for (int r = 1; r <= max_r; r++) {
         Resolution *res = &tc->res[r];
         int rw = (int)(res->x1 - res->x0);
         int rh = (int)(res->y1 - res->y0);
@@ -2179,12 +2181,12 @@ static AEstado idwt_2d_97(float *buf, int stride, const TileComp *tc) {
 // Reconstrucción de componente y salida de color
 // ================================================================
 
-static AEstado decode_tile_comp(const TileComp *tc, int bpc,
+static AEstado decode_tile_comp(const TileComp *tc, int bpc, int max_r,
                                 int32_t **out_i, float **out_f, int *out_is53,
                                 uint32_t **mag_buf, uint8_t **flg_buf, size_t *cap_cb,
                                 uint8_t **seg_buf, size_t *cap_seg) {
-    int64_t cw = tc->x1 - tc->x0;
-    int64_t ch = tc->y1 - tc->y0;
+    int64_t cw = tc->res[max_r].x1 - tc->res[max_r].x0;
+    int64_t ch = tc->res[max_r].y1 - tc->res[max_r].y0;
     if (cw <= 0 || ch <= 0) return A_OK;
 
     int is_53 = (tc->cod.xform == 1);
@@ -2204,7 +2206,7 @@ static AEstado decode_tile_comp(const TileComp *tc, int bpc,
         if (!bf) return A_ERR_MEMORIA;
     }
 
-    for (int r = 0; r <= tc->nlevels; r++) {
+    for (int r = 0; r <= max_r; r++) {
         Resolution *res = &tc->res[r];
         int64_t prev_w = 0, prev_h = 0;
         if (r > 0) {
@@ -2232,7 +2234,8 @@ static AEstado decode_tile_comp(const TileComp *tc, int bpc,
         }
     }
 
-    AEstado st = is_53 ? idwt_2d_53(bi, (int)cw, tc) : idwt_2d_97(bf, (int)cw, tc);
+    AEstado st = is_53 ? idwt_2d_53(bi, (int)cw, tc, max_r)
+                       : idwt_2d_97(bf, (int)cw, tc, max_r);
     if (st != A_OK) {
         free(bi);
         free(bf);
@@ -2255,15 +2258,17 @@ static inline uint8_t sample_to_u8(float v, int bpc, int sgn, int dc_shift) {
 }
 
 static inline float read_tc_sample(const int32_t *bi, const float *bf, int is_53,
-                                   const TileComp *tc, int64_t ref_x, int64_t ref_y,
+                                   const TileComp *tc, int max_r, int64_t ref_x, int64_t ref_y,
                                    const CompSiz *cs) {
-    int64_t cw = tc->x1 - tc->x0;
-    int64_t ch = tc->y1 - tc->y0;
+    int64_t rx0 = tc->res[max_r].x0;
+    int64_t ry0 = tc->res[max_r].y0;
+    int64_t cw = tc->res[max_r].x1 - rx0;
+    int64_t ch = tc->res[max_r].y1 - ry0;
     if (cw <= 0 || ch <= 0) return 0.0f;
     // ponytail: muestreo por vecino más cercano para submuestreo XRsiz/YRsiz;
     // suficiente y sin artefactos de borde. Mejorar a bilineal si algún PDF lo exige.
-    int64_t cx = floordiv_i64(ref_x, cs->xrsiz) - tc->x0;
-    int64_t cy = floordiv_i64(ref_y, cs->yrsiz) - tc->y0;
+    int64_t cx = floordiv_i64(ref_x, cs->xrsiz) - rx0;
+    int64_t cy = floordiv_i64(ref_y, cs->yrsiz) - ry0;
     if (cx < 0) cx = 0;
     if (cy < 0) cy = 0;
     if (cx >= cw) cx = cw - 1;
@@ -2416,19 +2421,52 @@ AEstado jpx_decodificar(const uint8_t *datos, size_t n,
         return A_ERR_FORMATO;
     }
 
-    int img_w = (int)(info.xsiz - info.xosiz);
-    int img_h = (int)(info.ysiz - info.yosiz);
     int chan_map[4], is_pcol[4], is_sycc = 0;
     int out_c = resolve_out_comp(&jp2, &info, chan_map, is_pcol, &is_sycc);
 
-    // Comprobación temprana de memoria de salida.
-    size_t out_pix = 0, out_bytes = 0;
-    if (mul_overflow_size((size_t)img_w, (size_t)img_h, &out_pix) ||
-        mul_overflow_size(out_pix, (size_t)out_c, &out_bytes) ||
-        out_bytes > JPX_MAX_BYTES) {
-        jp2_free(&jp2);
-        return A_ERR_LIMITE;
+    // Si la resolución completa supera el límite de 64 MiB (p. ej. issue19517),
+    // descartar niveles de detalle DWT (r_discard) hasta caber en presupuesto.
+    int min_nlev = (int)info.main_hdr.cod.nlevels;
+    for (int c = 0; c < info.csiz; c++) {
+        if (info.main_hdr.has_coc[c] && (int)info.main_hdr.coc[c].nlevels < min_nlev)
+            min_nlev = (int)info.main_hdr.coc[c].nlevels;
     }
+    int r_discard = 0;
+    int img_w = 0, img_h = 0;
+    size_t out_pix = 0, out_bytes = 0;
+    int n_live_est = (info.csiz < 4) ? info.csiz : 4;
+    if (jp2.pclr.present && jp2.n_cmap > 0) n_live_est = info.csiz;
+    if (n_live_est < 1) n_live_est = 1;
+    for (;;) {
+        int64_t rx0 = ceildiv_pow2((int64_t)info.xosiz, r_discard);
+        int64_t ry0 = ceildiv_pow2((int64_t)info.yosiz, r_discard);
+        int64_t rx1 = ceildiv_pow2((int64_t)info.xsiz, r_discard);
+        int64_t ry1 = ceildiv_pow2((int64_t)info.ysiz, r_discard);
+        int64_t rw = rx1 - rx0, rh = ry1 - ry0;
+        size_t live_est = 0;
+        int ok_mem = (rw > 0 && rh > 0 &&
+                      !mul_overflow_size((size_t)rw, (size_t)rh, &out_pix) &&
+                      !mul_overflow_size(out_pix, (size_t)out_c, &out_bytes) &&
+                      out_bytes <= JPX_MAX_BYTES);
+        if (ok_mem && info.num_tiles == 1 && (out_c > 1 || info.main_hdr.cod.mct)) {
+            if (mul_overflow_size(out_pix, 4u, &live_est) ||
+                mul_overflow_size(live_est, (size_t)n_live_est, &live_est) ||
+                live_est > JPX_MAX_BYTES)
+                ok_mem = 0;
+        }
+        if (ok_mem) {
+            img_w = (int)rw;
+            img_h = (int)rh;
+            break;
+        }
+        if (r_discard >= min_nlev) {
+            jp2_free(&jp2);
+            return A_ERR_LIMITE;
+        }
+        r_discard++;
+    }
+    int64_t img_rx0 = ceildiv_pow2((int64_t)info.xosiz, r_discard);
+    int64_t img_ry0 = ceildiv_pow2((int64_t)info.yosiz, r_discard);
 
     // 2. Recolectar partes de tesela (SOT / SOD).
     TileData *tiles = a_calloc(info.num_tiles, sizeof(TileData));
@@ -2570,12 +2608,13 @@ AEstado jpx_decodificar(const uint8_t *datos, size_t n,
 
         TileComp tcs[JPX_MAX_COMP];
         memset(tcs, 0, sizeof tcs);
+        uint64_t max_cblks = r_discard > 0 ? (uint64_t)JPX_MAX_CBLKS * 8u : (uint64_t)JPX_MAX_CBLKS;
         for (int c = 0; c < info.csiz; c++) {
             CodParams cp = effective_cod(&info, &td->hdr, c);
             QcdParams qp = effective_qcd(&info, &td->hdr, c);
             uint8_t roi = effective_roi(&info, &td->hdr, c);
             st = tc_init(&tcs[c], tx0, ty0, tx1, ty1, &info.comp[c], &cp, &qp,
-                         roi, &total_cblks);
+                         roi, &total_cblks, max_cblks);
             if (st != A_OK) {
                 for (int k = 0; k <= c; k++) tc_free(&tcs[k]);
                 free(joined);
@@ -2604,14 +2643,20 @@ AEstado jpx_decodificar(const uint8_t *datos, size_t n,
         int32_t *ci[JPX_MAX_COMP] = {0};
         float *cf[JPX_MAX_COMP] = {0};
         int c53[JPX_MAX_COMP] = {0};
+        int tc_max_r[JPX_MAX_COMP] = {0};
+        for (int c = 0; c < info.csiz; c++) {
+            int mr = tcs[c].nlevels - r_discard;
+            tc_max_r[c] = mr > 0 ? mr : 0;
+        }
 
         // Comprobar presupuesto total de coeficientes vivos si necesitamos varios a la vez.
         if (do_mct || out_c > 1) {
             size_t live = 0;
             for (int c = 0; c < info.csiz; c++) {
                 if (c >= 4 && !(jp2.pclr.present && jp2.n_cmap > 0)) continue;
-                int64_t cw = tcs[c].x1 - tcs[c].x0;
-                int64_t ch = tcs[c].y1 - tcs[c].y0;
+                int mr = tc_max_r[c];
+                int64_t cw = tcs[c].res[mr].x1 - tcs[c].res[mr].x0;
+                int64_t ch = tcs[c].res[mr].y1 - tcs[c].res[mr].y0;
                 size_t cb = 0;
                 if (cw > 0 && ch > 0 &&
                     (mul_overflow_size((size_t)cw, (size_t)ch, &cb) ||
@@ -2629,7 +2674,8 @@ AEstado jpx_decodificar(const uint8_t *datos, size_t n,
         int n_dec = (info.csiz < 4) ? info.csiz : 4;
         if (jp2.pclr.present && jp2.n_cmap > 0) n_dec = info.csiz;
         for (int c = 0; c < n_dec; c++) {
-            st = decode_tile_comp(&tcs[c], info.comp[c].bpc, &ci[c], &cf[c], &c53[c],
+            st = decode_tile_comp(&tcs[c], info.comp[c].bpc, tc_max_r[c],
+                                  &ci[c], &cf[c], &c53[c],
                                   &mag_buf, &flg_buf, &cap_cb, &seg_buf, &cap_seg);
             if (st != A_OK) {
                 for (int k = 0; k < JPX_MAX_COMP; k++) { free(ci[k]); free(cf[k]); }
@@ -2641,8 +2687,9 @@ AEstado jpx_decodificar(const uint8_t *datos, size_t n,
 
         // Aplicar transformada multicomponente RCT (5-3) o ICT (9-7).
         if (do_mct) {
-            int64_t cw = tcs[0].x1 - tcs[0].x0;
-            int64_t ch = tcs[0].y1 - tcs[0].y0;
+            int mr0 = tc_max_r[0];
+            int64_t cw = tcs[0].res[mr0].x1 - tcs[0].res[mr0].x0;
+            int64_t ch = tcs[0].res[mr0].y1 - tcs[0].res[mr0].y0;
             size_t np = (size_t)cw * (size_t)ch;
             if (c53[0]) {
                 for (size_t i = 0; i < np; i++) {
@@ -2667,15 +2714,15 @@ AEstado jpx_decodificar(const uint8_t *datos, size_t n,
         }
 
         // Escribir píxeles de esta tesela en el búfer de salida.
-        int ox0 = (int)(tx0 - info.xosiz);
-        int oy0 = (int)(ty0 - info.yosiz);
-        int ox1 = (int)(tx1 - info.xosiz);
-        int oy1 = (int)(ty1 - info.yosiz);
+        int ox0 = (int)(ceildiv_pow2(tx0, r_discard) - img_rx0);
+        int oy0 = (int)(ceildiv_pow2(ty0, r_discard) - img_ry0);
+        int ox1 = (int)(ceildiv_pow2(tx1, r_discard) - img_rx0);
+        int oy1 = (int)(ceildiv_pow2(ty1, r_discard) - img_ry0);
         for (int iy = oy0; iy < oy1; iy++) {
-            int64_t ry = (int64_t)info.yosiz + iy;
+            int64_t ry = img_ry0 + iy;
             uint8_t *row = out + ((size_t)iy * (size_t)img_w + (size_t)ox0) * (size_t)out_c;
             for (int ix = ox0; ix < ox1; ix++) {
-                int64_t rx = (int64_t)info.xosiz + ix;
+                int64_t rx = img_rx0 + ix;
                 uint8_t samp[4] = {0, 0, 0, 0};
 
                 if (jp2.pclr.present && jp2.n_cmap > 0) {
@@ -2684,7 +2731,8 @@ AEstado jpx_decodificar(const uint8_t *datos, size_t n,
                             int idx_c = (k < jp2.n_cmap) ? jp2.cmap[k].cmp : jp2.cmap[0].cmp;
                             if (idx_c < 0 || idx_c >= n_dec || (!ci[idx_c] && !cf[idx_c])) continue;
                             float fv = read_tc_sample(ci[idx_c], cf[idx_c], c53[idx_c],
-                                                      &tcs[idx_c], rx, ry, &info.comp[idx_c]);
+                                                      &tcs[idx_c], tc_max_r[idx_c], rx, ry,
+                                                      &info.comp[idx_c]);
                             int bpc = info.comp[idx_c].bpc;
                             int entry = (int)(fv + (info.comp[idx_c].sgn ? (float)(1u << (bpc - 1)) : (float)(1u << (bpc - 1))) + 0.5f);
                             entry = clamp_int(entry, 0, (int)jp2.pclr.ne - 1);
@@ -2695,7 +2743,8 @@ AEstado jpx_decodificar(const uint8_t *datos, size_t n,
                                    (ci[chan_map[k]] || cf[chan_map[k]])) {
                             int sc = chan_map[k];
                             float cv = read_tc_sample(ci[sc], cf[sc], c53[sc],
-                                                      &tcs[sc], rx, ry, &info.comp[sc]);
+                                                      &tcs[sc], tc_max_r[sc], rx, ry,
+                                                      &info.comp[sc]);
                             samp[k] = sample_to_u8(cv, info.comp[sc].bpc, info.comp[sc].sgn, 1);
                         }
                     }
@@ -2704,7 +2753,8 @@ AEstado jpx_decodificar(const uint8_t *datos, size_t n,
                         int sc = chan_map[k];
                         if (sc >= 0 && sc < n_dec && (ci[sc] || cf[sc])) {
                             float cv = read_tc_sample(ci[sc], cf[sc], c53[sc],
-                                                      &tcs[sc], rx, ry, &info.comp[sc]);
+                                                      &tcs[sc], tc_max_r[sc], rx, ry,
+                                                      &info.comp[sc]);
                             samp[k] = sample_to_u8(cv, info.comp[sc].bpc, info.comp[sc].sgn, 1);
                         }
                     }

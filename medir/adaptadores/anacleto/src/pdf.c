@@ -1851,17 +1851,12 @@ static int ccitt_parm(const PdfObj *parms, const char *clave, int por_defecto) {
     return (int)v;
 }
 
-static int filtro_ccitt(const uint8_t *src, size_t n, const PdfObj *parms, Buffer *b) {
-    int K = ccitt_parm(parms, "K", 0);
-    int columnas = ccitt_parm(parms, "Columns", 1728);
-    int filas = ccitt_parm(parms, "Rows", 0);
-    int negro1 = parms ? pdf_bool(pdf_dict_get(parms, "BlackIs1"), 0) : 0;
-    int con_eol = parms ? pdf_bool(pdf_dict_get(parms, "EndOfLine"), 0) : 0;
-    int alinear = parms ? pdf_bool(pdf_dict_get(parms, "EncodedByteAlign"), 0) : 0;
+static int ccitt_decodificar_buf(const uint8_t *src, size_t n, int K, int columnas,
+                                 int filas, int negro1, int con_eol, int alinear,
+                                 int eob, Buffer *b) {
     if (columnas < 1) columnas = 1;
     if (columnas > (1 << 20)) columnas = 1 << 20;
     if (filas < 0) filas = 0;
-    if (K > 0) return 0;  // Grupo 3 mixto (2D intercalado): no se admite
 
     size_t fila_bytes = ((size_t)columnas + 7) / 8;
     size_t filas_tope = PDF_DESCOMPRIMIDO_MAX / fila_bytes;
@@ -1887,20 +1882,28 @@ static int filtro_ccitt(const uint8_t *src, size_t n, const PdfObj *parms, Buffe
     Ccitt c = {{src, n * 8, 0}, tb, tn};
     int nref = 0;
     int ok = 1;
+    (void)con_eol;
     for (size_t r = 0; r < filas_limite; r++) {
         if (c.l.pos >= c.l.nbits) break;
+        int es_1d = (K == 0);
         if (K < 0) {
-            if (ccitt_mira(&c.l, 12) == 1) break;  // EOFB (dos EOL)
+            if (eob && ccitt_mira(&c.l, 12) == 1) break;  // EOFB (dos EOL)
         } else {
             // Los EOL se consumen siempre que estén (una fila nunca empieza con
-            // once ceros y un uno); /EndOfLine decide si el RTC corta.
+            // once ceros y un uno); /EndOfBlock decide si el RTC corta.
             int eols = 0;
             while (ccitt_eol(&c.l)) eols++;
-            if (con_eol && eols >= 6) break;  // RTC
+            if (eob && eols >= 6) break;  // RTC
+            if (K > 0) {
+                if (c.l.pos >= c.l.nbits) break;
+                int tag = (int)ccitt_mira(&c.l, 1);
+                c.l.pos++;
+                es_1d = (tag != 0);
+            }
         }
         memset(fila, 0, fila_bytes);  // canónico: 0 = blanco
-        int estado = K < 0 ? ccitt_fila_g4(&c, ref, nref, columnas, fila)
-                           : ccitt_fila_g3(&c, columnas, fila);
+        int estado = es_1d ? ccitt_fila_g3(&c, columnas, fila)
+                           : ccitt_fila_g4(&c, ref, nref, columnas, fila);
         if (estado <= 0) break;
         if (alinear) c.l.pos = (c.l.pos + 7) & ~(size_t)7;
         nref = ccitt_transiciones(fila, columnas, ref);
@@ -1918,6 +1921,34 @@ static int filtro_ccitt(const uint8_t *src, size_t n, const PdfObj *parms, Buffe
     free(ref);
     free(fila);
     return ok;
+}
+
+int pdf_decodificar_ccitt(const uint8_t *src, size_t n, int K, int columnas,
+                          int filas, int negro1, int con_eol, int alinear,
+                          int eob, uint8_t **out, size_t *out_n) {
+    if (!out || !out_n) return 0;
+    *out = NULL;
+    *out_n = 0;
+    if (!src && n > 0) return 0;
+    Buffer b = {0};
+    if (!ccitt_decodificar_buf(src, n, K, columnas, filas, negro1, con_eol, alinear, eob, &b)) {
+        free(b.p);
+        return 0;
+    }
+    *out = b.p;
+    *out_n = b.n;
+    return 1;
+}
+
+static int filtro_ccitt(const uint8_t *src, size_t n, const PdfObj *parms, Buffer *b) {
+    int K = ccitt_parm(parms, "K", 0);
+    int columnas = ccitt_parm(parms, "Columns", 1728);
+    int filas = ccitt_parm(parms, "Rows", 0);
+    int negro1 = parms ? pdf_bool(pdf_dict_get(parms, "BlackIs1"), 0) : 0;
+    int con_eol = parms ? pdf_bool(pdf_dict_get(parms, "EndOfLine"), 0) : 0;
+    int alinear = parms ? pdf_bool(pdf_dict_get(parms, "EncodedByteAlign"), 0) : 0;
+    int eob = parms ? pdf_bool(pdf_dict_get(parms, "EndOfBlock"), 1) : 1;
+    return ccitt_decodificar_buf(src, n, K, columnas, filas, negro1, con_eol, alinear, eob, b);
 }
 
 // ------------------------------------------------------------------ decodificación
@@ -2402,6 +2433,24 @@ static int leer_xref_clasica(PdfDoc *d, size_t off, PdfObj **trailer) {
             if (leer_token(&l, &t2) != 1 || t2.tipo != TK_NUM || !t2.entero) return 0;
             if (leer_token(&l, &t3) != 1 || t3.tipo != TK_PALABRA) return 0;
             if (t1.ent < 0 || t2.ent < 0) return 0;
+            // Subsección clásica desplazada en 1 (p. ej. "xref 1 7" empezando
+            // por "0000000000 65535 f" seguido del objeto 1, caso issue7229).
+            if (k == 0 && inicio == 1 && cuenta > 1 && t1.ent == 0 && t2.ent == 65535 &&
+                palabra_es(&t3, "f")) {
+                Lector peek = l;
+                Token p1, p2, p3;
+                if (leer_token(&peek, &p1) == 1 && p1.tipo == TK_NUM && p1.entero &&
+                    p1.ent > 0 && (uint64_t)p1.ent < d->tam &&
+                    leer_token(&peek, &p2) == 1 && p2.tipo == TK_NUM && p2.entero &&
+                    leer_token(&peek, &p3) == 1 && palabra_es(&p3, "n")) {
+                    Lector objl = {d, d->datos, d->tam, (size_t)p1.ent, 0, 0, 0};
+                    Token o1, o2, o3;
+                    if (leer_token(&objl, &o1) == 1 && o1.tipo == TK_NUM && o1.entero &&
+                        o1.ent == 1 && leer_token(&objl, &o2) == 1 && o2.tipo == TK_NUM &&
+                        o2.entero && leer_token(&objl, &o3) == 1 && palabra_es(&o3, "obj"))
+                        inicio = 0;
+                }
+            }
             uint64_t num64 = (uint64_t)inicio + (uint64_t)k;
             if (num64 >= (uint64_t)PDF_OBJETOS_MAX) continue;  // fuera de cota: se consume y se ignora
             size_t num = (size_t)num64;

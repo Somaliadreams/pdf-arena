@@ -330,6 +330,7 @@ typedef struct {
     size_t *subrs_n;
     int nsubrs;
     double fontmatrix;
+    char *enc[256];
 } T1;
 
 typedef struct {
@@ -374,7 +375,8 @@ struct Fuente {
     int cmap4_es_mac;  // (1, 0) MacRoman formato 4
     const uint8_t *cmap12, *cmap12_fin;
     const uint8_t *cmap0, *cmap0_fin;  // (1, 0) MacRoman formato 0
-    const uint8_t *cmap6, *cmap6_fin;  // (1, 0) MacRoman formato 6
+    const uint8_t *cmap6, *cmap6_fin;  // formato 6 (MacRoman o Unicode)
+    int cmap6_es_mac;                  // 1 si cmap6 es (1, 0) MacRoman
     const uint8_t *cmap_sym, *cmap_sym_fin;  // Microsoft Symbol (3, 0) formato 4
     int simbolica;                           // /Flags & 4
     Post post;
@@ -555,8 +557,13 @@ static int ttf_carga_tablas(Fuente *f, int cara, int estilo_buscado) {
         f->tablas[k].offset = u32(p + 8);
         f->tablas[k].largo = u32(p + 12);
         if ((size_t)f->tablas[k].offset > f->n ||
-            (size_t)f->tablas[k].largo > f->n - f->tablas[k].offset)
-            return -1;
+            (size_t)f->tablas[k].largo > f->n - f->tablas[k].offset) {
+            // Descarta entradas corruptas no esenciales (p. ej. issue3405r);
+            // ttf_prepara seguirá rechazando si falta una tabla obligatoria.
+            f->tablas[k].etiqueta = 0;
+            f->tablas[k].offset = 0;
+            f->tablas[k].largo = 0;
+        }
     }
     return 0;
 }
@@ -618,16 +625,20 @@ static int ttf_cmap_prepara(Fuente *f) {
                 f->cmap4_fin = sub + largo;
                 f->cmap4_es_mac = (pid == 1 && eid == 0);
             }
-        } else if (formato == 6 && pid == 1 && eid == 0) {
+        } else if (formato == 6) {
             if ((size_t)off + 10 > (size_t)(fin - c)) continue;
             uint32_t count = u16(sub + 8);
             uint32_t largo = 10u + count * 2u;
             if ((size_t)off + largo > (size_t)(fin - c)) continue;
-            int puntos = (pid == 1 && eid == 0) ? 20 : 10;
+            int puntos = -1;
+            if (pid == 3 && eid == 1) puntos = 60;
+            else if (pid == 0) puntos = 50;
+            else if (pid == 1 && eid == 0) puntos = 20;
             if (puntos > mejor6) {
                 mejor6 = puntos;
                 f->cmap6 = sub;
                 f->cmap6_fin = sub + largo;
+                f->cmap6_es_mac = (pid == 1 && eid == 0);
             }
         } else if (formato == 0 && pid == 1 && eid == 0) {
             if ((size_t)off + 262 > (size_t)(fin - c)) continue;
@@ -671,8 +682,15 @@ static int ttf_prepara(Fuente *f) {
     const TablaTTF *loca = ttf_tabla(f, "loca");
     const TablaTTF *glyf = ttf_tabla(f, "glyf");
     if (loca && glyf) {
-        size_t necesario = (size_t)(f->num_glifos + 1) * (f->loca_larga ? 4 : 2);
-        if (loca->largo < necesario || glyf->largo == 0) return -1;
+        size_t entry_tam = f->loca_larga ? 4u : 2u;
+        size_t necesario = (size_t)(f->num_glifos + 1) * entry_tam;
+        if (glyf->largo == 0 || loca->largo < 2u * entry_tam) return -1;
+        if (loca->largo < necesario) {
+            // Subconjuntos con tabla loca recortada (p. ej. issue14618).
+            int max_g = (int)(loca->largo / entry_tam) - 1;
+            if (max_g <= 0) return -1;
+            f->num_glifos = max_g;
+        }
         f->loca = f->datos + loca->offset;
         f->glyf = f->datos + glyf->offset;
         f->glyf_fin = f->glyf + glyf->largo;
@@ -771,12 +789,12 @@ static int ttf_glifo_por_unicode(const Fuente *f, int u) {
         }
     }
     if (f->cmap6) {
-        int mc = unicode_a_macroman(u);
-        if (mc >= 0) {
+        int code = f->cmap6_es_mac ? unicode_a_macroman(u) : u;
+        if (code >= 0) {
             uint16_t first = u16(f->cmap6 + 6);
             uint16_t count = u16(f->cmap6 + 8);
-            if (mc >= first && mc < first + count) {
-                int gid = u16(f->cmap6 + 10 + (size_t)(mc - first) * 2);
+            if (code >= first && code < first + count) {
+                int gid = u16(f->cmap6 + 10 + (size_t)(code - first) * 2);
                 if (gid > 0 && gid < f->num_glifos) return gid;
             }
         }
@@ -2153,11 +2171,15 @@ static int t1_parse_subrs(Fuente *f, uint8_t *p, const uint8_t *fin, int leniv) 
     f->t1.subrs_n = (size_t *)calloc((size_t)n, sizeof *f->t1.subrs_n);
     if (!f->t1.subrs || !f->t1.subrs_n) return -1;
     f->t1.nsubrs = n;
+    int vistos_subrs = 0;
     for (;;) {
         s = (uint8_t *)t1_salta(s, fin);
         if (s >= fin) break;
         if (fin - s >= 3 && memcmp(s, "end", 3) == 0 && (fin - s == 3 || t1_blanco(s[3]))) break;
         if (fin - s >= 12 && memcmp(s, "/CharStrings", 12) == 0) break;
+        // Truco hires/lowres (p. ej. issue18548): evita que un segundo /Subrs
+        // vacío sobrescriba las subrutinas de la primera definición.
+        if (vistos_subrs && fin - s >= 6 && memcmp(s, "/Subrs", 6) == 0) break;
         if (fin - s >= 3 && memcmp(s, "dup", 3) == 0 && (fin - s == 3 || t1_blanco(s[3]))) {
             s += 3;
             int idx = 0, largo = 0;
@@ -2172,6 +2194,7 @@ static int t1_parse_subrs(Fuente *f, uint8_t *p, const uint8_t *fin, int leniv) 
                 if (skip > largo) skip = largo;
                 f->t1.subrs[idx] = s + skip;
                 f->t1.subrs_n[idx] = (size_t)(largo - skip);
+                vistos_subrs = 1;
             }
             s += largo;
             continue;
@@ -2246,6 +2269,70 @@ static int t1_parse_chars(Fuente *f, uint8_t *p, const uint8_t *fin, int leniv) 
     return usados > 0 ? 0 : -1;
 }
 
+static char *t1_copia_nombre(const char *s, size_t n) {
+    char *c = (char *)malloc(n + 1);
+    if (!c) return NULL;
+    memcpy(c, s, n);
+    c[n] = '\0';
+    return c;
+}
+
+static int t1_es_pal(const uint8_t *inicio, const uint8_t *q, const uint8_t *fin,
+                     const char *pal, size_t lp) {
+    if ((size_t)(fin - q) < lp) return 0;
+    if (q > inicio && !t1_blanco(q[-1]) && q[-1] != '}' && q[-1] != ']' && q[-1] != ')')
+        return 0;
+    if (memcmp(q, pal, lp) != 0) return 0;
+    return ((size_t)(fin - q) == lp || t1_blanco(q[lp]) || q[lp] == '/' || q[lp] == '{' ||
+            q[lp] == '}');
+}
+
+static void t1_parse_encoding(Fuente *f, const uint8_t *p, const uint8_t *fin) {
+    const uint8_t *e = t1_busca(p, fin, "/Encoding");
+    if (!e) return;
+    e += 9;
+    e = t1_salta(e, fin);
+    if (t1_es_pal(p, e, fin, "StandardEncoding", 16)) {
+        for (int i = 0; i < 256; i++) {
+            if (t1_standard[i])
+                f->t1.enc[i] = t1_copia_nombre(t1_standard[i], strlen(t1_standard[i]));
+        }
+        return;
+    }
+    const uint8_t *q = e;
+    int tam = 0;
+    if (t1_entero(&q, fin, &tam) != 0 || tam <= 0 || tam > 256) return;
+    q = t1_salta(q, fin);
+    if (!t1_es_pal(p, q, fin, "array", 5)) return;
+    q += 5;
+    while (q < fin) {
+        q = t1_salta(q, fin);
+        if (q >= fin) break;
+        if (t1_es_pal(p, q, fin, "def", 3) || t1_es_pal(p, q, fin, "readonly", 8) ||
+            t1_es_pal(p, q, fin, "currentdict", 11))
+            break;
+        if (t1_es_pal(p, q, fin, "dup", 3)) {
+            const uint8_t *c = q + 3;
+            int cod = -1;
+            const char *nom = NULL;
+            size_t nn = 0;
+            if (t1_entero(&c, fin, &cod) == 0 && t1_nombre(&c, fin, &nom, &nn) == 0 &&
+                cod >= 0 && cod < 256) {
+                c = t1_salta(c, fin);
+                if (t1_es_pal(p, c, fin, "put", 3)) {
+                    free(f->t1.enc[cod]);
+                    f->t1.enc[cod] = (nn == 7 && memcmp(nom, ".notdef", 7) == 0)
+                                         ? NULL
+                                         : t1_copia_nombre(nom, nn);
+                    q = c + 3;
+                    continue;
+                }
+            }
+        }
+        q++;
+    }
+}
+
 static int t1_prepara(Fuente *f, const uint8_t *datos, size_t n) {
     size_t plano_n = 0;
     uint8_t *plano = t1_plano(datos, n, &plano_n);
@@ -2260,6 +2347,7 @@ static int t1_prepara(Fuente *f, const uint8_t *datos, size_t n) {
         free(plano);
         return -1;
     }
+    t1_parse_encoding(f, plano, eexec);
     eexec += 5;
     const uint8_t *h = t1_salta(eexec, fin_plano);
     size_t resto_h = (size_t)(fin_plano - h);
@@ -2419,7 +2507,7 @@ static int t1_mover(T1E *t) {
 static int t1_cerrar(T1E *t) {
     if (!t->r || !t->abierto) return 0;
     t->abierto = 0;
-    t->actual = t->inicio;
+    // En Type 1 (TechNote #5015 §6.1), closepath NO mueve el punto actual.
     return glifo_cerrar(t->r);
 }
 
@@ -3632,8 +3720,28 @@ void fuente_establecer_simbolica(Fuente *f, int es_simbolica) {
 }
 
 int fuente_glifo_por_cod_simbolico(Fuente *f, int codigo) {
-    if (!f || f->tipo != TIPO_TTF || codigo < 0) return 0;
+    if (!f || codigo < 0) return 0;
+    if (f->tipo == TIPO_TYPE1) {
+        if (codigo < 256 && f->t1.enc[codigo]) {
+            int g = t1_gid_nombre(f, f->t1.enc[codigo], 0);
+            if (g > 0) return g;
+        }
+        return 0;
+    }
+    if (f->tipo != TIPO_TTF) return 0;
     if (f->cmap_sym) return ttf_glifo_simbolico(f, codigo);
+    if (f->cmap0 && codigo < 256) {
+        int gid = f->cmap0[6 + codigo];
+        if (gid > 0 && gid < f->num_glifos) return gid;
+    }
+    if (f->cmap6) {
+        uint16_t first = u16(f->cmap6 + 6);
+        uint16_t count = u16(f->cmap6 + 8);
+        if (codigo >= first && codigo < first + count) {
+            int gid = u16(f->cmap6 + 10 + (size_t)(codigo - first) * 2);
+            if (gid > 0 && gid < f->num_glifos) return gid;
+        }
+    }
     return ttf_glifo_por_unicode(f, codigo);
 }
 
@@ -3659,6 +3767,11 @@ Fuente *fuente_cff(const uint8_t *datos, size_t n) {
 
 Fuente *fuente_type1(const uint8_t *datos, size_t n) {
     if (!datos || n < 8) return NULL;
+    // Algunos PDF incrustan CFF puro bajo /FontFile (p. ej. issue5751).
+    if (datos[0] == 1 && (datos[1] == 0 || datos[1] == 1) && datos[2] == 4) {
+        Fuente *cf = fuente_cff(datos, n);
+        if (cf) return cf;
+    }
     Fuente *f = (Fuente *)calloc(1, sizeof *f);
     if (!f) return NULL;
     f->datos = datos;
@@ -3703,6 +3816,7 @@ void fuente_libre(Fuente *f) {
     free(f->cff.fd_select);
     free(f->post.idx);
     free(f->post.custom_off);
+    for (int k = 0; k < 256; k++) free(f->t1.enc[k]);
     free(f->t1.glifos);
     free(f->t1.subrs);
     free(f->t1.subrs_n);
@@ -3791,6 +3905,9 @@ static int glifo_carga(Fuente *f, int unicode, RutaGlifo *salida, Rect *caja) {
         }
     } else if (f->tipo == TIPO_CFF || f->tipo == TIPO_TYPE1) {
         int gid = cff_t1_gid_por_unicode(f, unicode);
+        if (gid <= 0 && f->tipo == TIPO_TYPE1 && unicode >= 0 && unicode < 256 &&
+            f->t1.enc[unicode])
+            gid = t1_gid_nombre(f, f->t1.enc[unicode], 0);
         if (gid <= 0) return 0;
         int res = f->tipo == TIPO_TYPE1 ? t1_contorno(f, gid, salida)
                                         : cff_contorno(f, gid, salida);
@@ -3810,6 +3927,7 @@ static int glifo_carga(Fuente *f, int unicode, RutaGlifo *salida, Rect *caja) {
         int dibujado = f->sustituta ? glifo_carga(f->sustituta, unicode, salida, NULL) : 0;
         if (dibujado < 0) return -1;
         if (dibujado == 0) {
+            if (unicode < 0x20 || unicode == 0x7F) return 0;
             salida->n = 0;
             if (caja_glifo_estandar(f, unicode, salida) != 0) return -1;
         }

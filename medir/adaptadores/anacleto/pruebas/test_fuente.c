@@ -142,6 +142,10 @@ static void prueba_estandar14(void) {
         glifo_libre(&g3);
 
         comprueba(fuente_area_tinta(h, 'A', 12.0) > 0, "área de tinta");
+        RutaGlifo gctl;
+        Rect gcctl = rect_vacio();
+        comprueba(fuente_glifo(h, 0x01, &gctl, &gcctl) == 0, "control sin caja en estándar 14");
+        glifo_libre(&gctl);
         fuente_libre(h);
     }
 

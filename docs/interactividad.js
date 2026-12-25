@@ -275,7 +275,7 @@ window.ARENA_INTERACTIVIDAD = {
   },
   {
    "id": "solstice",
-   "nombre": "Solstice 0.2.8",
+   "nombre": "Solstice 0.2.9",
    "nota": "motor propio en Rust, sin dependencias",
    "autor": "cavearr",
    "emoji": null
@@ -1906,20 +1906,20 @@ window.ARENA_INTERACTIVIDAD = {
    "dibujo": {}
   },
   "solstice": {
-   "inter": 0.7076,
+   "inter": 0.7206,
    "ms": {
-    "pasar": 4.11,
-    "abrir": 7.53,
-    "ampliar": 20.82,
-    "scroll": 2.3,
-    "salto": 5.91,
-    "zoom": 10.65,
-    "gigante": 430.59
+    "pasar": 3.59,
+    "abrir": 7.6,
+    "ampliar": 20.01,
+    "scroll": 2.33,
+    "salto": 5.74,
+    "zoom": 11.36,
+    "gigante": 392.38
    },
    "p90": {
-    "pasar": 22.72,
-    "abrir": 35.8,
-    "ampliar": 108.45
+    "pasar": 22.19,
+    "abrir": 31.04,
+    "ampliar": 100.76
    },
    "malas": {
     "pasar": [
@@ -1936,16 +1936,16 @@ window.ARENA_INTERACTIVIDAD = {
     ]
    },
    "notas": {
-    "pasar": 0.6778,
-    "abrir": 0.6922,
-    "ampliar": 0.4945,
-    "scroll": 0.9566,
+    "pasar": 0.6931,
+    "abrir": 0.7178,
+    "ampliar": 0.5007,
+    "scroll": 0.9526,
     "salto": 1.0,
     "zoom": 1.0,
-    "gigante": 0.9076
+    "gigante": 0.9314
    },
-   "abrir": 1.11,
-   "zoom1000": 5.91,
+   "abrir": 1.51,
+   "zoom1000": 5.74,
    "estados": {
     "scroll": "ok",
     "zoom": "ok",

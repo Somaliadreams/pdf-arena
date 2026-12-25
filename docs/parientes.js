@@ -56,13 +56,13 @@ window.ARENA_PARIENTES = {
     "de": "kret-pdf-engine",
     "tipo": "deriva",
     "que": "el de la versión 0.1.0, y lo declara en su NOTICE",
-    "prueba": "https://github.com/Kripta-Studios/KriptaPDF/blob/The_Two_Towers_53b5cea/NOTICE"
+    "prueba": "https://github.com/Kripta-Studios/KriptaPDF/blob/The_Two_Towers_235fad5/NOTICE"
    },
    {
     "de": "quijote",
     "tipo": "piezas",
     "que": "el Deflate continuo de la imagen gigante",
-    "prueba": "https://github.com/Kripta-Studios/KriptaPDF/blob/The_Two_Towers_53b5cea/NOTICE"
+    "prueba": "https://github.com/Kripta-Studios/KriptaPDF/blob/The_Two_Towers_235fad5/NOTICE"
    }
   ],
   "quijote": [

@@ -142,7 +142,7 @@ window.ARENA_INTERACTIVIDAD = {
   },
   {
    "id": "kriptapdf",
-   "nombre": "KriptaPDF The Two Towers 53b5cea",
+   "nombre": "KriptaPDF The Two Towers 235fad5",
    "nota": "derivado de kret-pdf-engine",
    "autor": "Kripta-Studios",
    "emoji": null
@@ -983,20 +983,20 @@ window.ARENA_INTERACTIVIDAD = {
    "dibujo": {}
   },
   "kriptapdf": {
-   "inter": 0.7134,
+   "inter": 0.7172,
    "ms": {
-    "pasar": 7.59,
-    "abrir": 8.86,
-    "ampliar": 45.4,
-    "scroll": 1.38,
-    "salto": 5.81,
-    "zoom": 12.44,
-    "gigante": 234.12
+    "pasar": 7.56,
+    "abrir": 8.83,
+    "ampliar": 42.48,
+    "scroll": 1.45,
+    "salto": 5.04,
+    "zoom": 7.1,
+    "gigante": 221.64
    },
    "p90": {
-    "pasar": 21.35,
-    "abrir": 33.08,
-    "ampliar": 146.73
+    "pasar": 20.89,
+    "abrir": 31.46,
+    "ampliar": 143.33
    },
    "malas": {
     "pasar": [
@@ -1013,16 +1013,16 @@ window.ARENA_INTERACTIVIDAD = {
     ]
    },
    "notas": {
-    "pasar": 0.7779,
-    "abrir": 0.7388,
-    "ampliar": 0.3368,
+    "pasar": 0.7815,
+    "abrir": 0.7408,
+    "ampliar": 0.3465,
     "scroll": 1.0,
     "salto": 1.0,
     "zoom": 1.0,
     "gigante": 1.0
    },
-   "abrir": 1.3,
-   "zoom1000": 5.81,
+   "abrir": 0.97,
+   "zoom1000": 5.04,
    "estados": {
     "scroll": "ok",
     "zoom": "ok",

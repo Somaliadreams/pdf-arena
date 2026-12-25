@@ -330,6 +330,13 @@ window.ARENA_INTERACTIVIDAD = {
    "emoji": null
   },
   {
+   "id": "lectorjavaphpero",
+   "nombre": "lectorJavaPhpero 1.0.0",
+   "nota": "motor propio a medias: PHP lee el PDF y Java lo dibuja",
+   "autor": "2mandos1neurona",
+   "emoji": null
+  },
+  {
    "id": "sangria",
    "nombre": "Sangría 0.1.1",
    "nota": "motor propio en Blood, sin dependencias",
@@ -2283,6 +2290,54 @@ window.ARENA_INTERACTIVIDAD = {
    },
    "abrir": 0.39,
    "zoom1000": 2.37,
+   "estados": {
+    "scroll": "ok",
+    "zoom": "ok",
+    "gigante": "ok"
+   },
+   "dibujo": {}
+  },
+  "lectorjavaphpero": {
+   "inter": 0.1186,
+   "ms": {
+    "pasar": 28.73,
+    "abrir": 266.39,
+    "ampliar": 398.06,
+    "scroll": 25.68,
+    "salto": 148.0,
+    "zoom": 258.37,
+    "gigante": 21392.85
+   },
+   "p90": {
+    "pasar": 115.34,
+    "abrir": 371.74,
+    "ampliar": 676.24
+   },
+   "malas": {
+    "pasar": [
+     0,
+     575
+    ],
+    "abrir": [
+     0,
+     57
+    ],
+    "ampliar": [
+     2,
+     60
+    ]
+   },
+   "notas": {
+    "pasar": 0.3099,
+    "abrir": 0.0069,
+    "ampliar": 0.007,
+    "scroll": 0.207,
+    "salto": 0.2077,
+    "zoom": 0.1883,
+    "gigante": 0.0
+   },
+   "abrir": 69.42,
+   "zoom1000": 148.0,
    "estados": {
     "scroll": "ok",
     "zoom": "ok",

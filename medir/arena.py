@@ -257,11 +257,11 @@ def compilar(_args):
                                    os.path.join(ADAPT, 'mupdf.c'), os.path.join(rel, 'libmupdf.a'),
                                    os.path.join(rel, 'libmupdf-third.a'), '-lm', '-o', os.path.join(BIN, 'mupdf')]))
         fuentes = sorted(glob.glob(os.path.join(ADAPT, 'puntillista', '*.c')))
-        trabajos.append(('puntillista', ['cc', '-std=c11', '-O3', '-Wall', '-Wextra',
+        trabajos.append(('puntillista4', ['cc', '-std=c11', '-O3', '-Wall', '-Wextra',
                                          '-I', os.path.join(mupdf, 'include'), *fuentes,
                                          os.path.join(rel, 'libmupdf.a'), '-lz',
                                          os.path.join(rel, 'libmupdf-third.a'), '-lm',
-                                         '-o', os.path.join(BIN, 'puntillista')]))
+                                         '-o', os.path.join(BIN, 'puntillista4')]))
         # vibe-pdf: un proceso por baldosa de 4x4 píxeles; ver adaptadores/vibepdf/README.md.
         trabajos.append(('vibepdf', ['cc', '-O2', '-Wall', '-I', ADAPT,
                                      '-I', os.path.join(mupdf, 'include'),
@@ -341,6 +341,12 @@ def compilar(_args):
             cmake, '-S', os.path.join(ADAPT, 'boquitapdf'), '-B', dir_boquita, '-DCMAKE_BUILD_TYPE=Release',
             f'-DCMAKE_RUNTIME_OUTPUT_DIRECTORY={BIN}']) + ' && ' + ' '.join(shlex.quote(x) for x in [
             cmake, '--build', dir_boquita, '--parallel'])]))
+        # El Puntillista 5: KriptaPDF en una copia de compilación independiente.
+        dir_puntillista = os.path.join(LECT, 'puntillista')
+        trabajos.append(('puntillista', ['sh', '-c', ' && '.join(shlex.join(c) for c in [
+            [cmake, '-S', os.path.join(ADAPT, 'puntillista'), '-B', dir_puntillista,
+             '-DCMAKE_BUILD_TYPE=Release', f'-DCMAKE_RUNTIME_OUTPUT_DIRECTORY={BIN}'],
+            [cmake, '--build', dir_puntillista, '--parallel']])]))
         # KriptaPDF: derivado de kret-pdf-engine, con el mismo adaptador; CMake lo descarga en la etiqueta fijada.
         dir_kripta = os.path.join(LECT, 'kriptapdf')
         trabajos.append(('kriptapdf', ['sh', '-c', ' '.join(shlex.quote(x) for x in [
@@ -1051,7 +1057,7 @@ TEXTO_LECTORES = """\
 - **pdf.js, PDFKit y Poppler**: pdf.js es el paquete oficial de npm en Node, con el lienzo de @napi-rs/canvas (Skia); no se mide en un navegador. PDFKit es el de macOS, el motor de Vista Previa. Poppler se usa con su librería poppler-cpp.
 - **SumatraPDF**: solo existe para Windows. Se mide su motor, la copia modificada de MuPDF de su repositorio, compilada en macOS y con los mismos pasos que da la aplicación al abrir (medidas de todas las páginas e índice) y al dibujar (extraer antes el texto y los enlaces). No incluye su ventana, su caché ni las fuentes de Windows.
 - **Sioyek**: su versión publicada (2.0.0) usa MuPDF 1.20.0. Se mide con los pasos que da la aplicación al abrir (la página central, el índice) y, a la vez que dibuja, con sus hilos de fondo, que reabren el documento para medir todas las páginas y extraer todo el texto, y calculan el MD5 del fichero.
-- **[El Puntillista](medir/adaptadores/puntillista/README.md)**: no es un visor de uso general. Reconoce las construcciones concretas de estos PDFs, tal como los escribía `generar.py` antes de la semilla, y las dibuja con algoritmos propios; el resto se lo deja a MuPDF. Con los PDFs de semilla no reconoce ninguna y todo lo dibuja MuPDF.
+- **[El Puntillista](medir/adaptadores/puntillista/README.md)** (de felipebasurto): desde la versión 5, derivado de [KriptaPDF](https://github.com/Kripta-Studios/KriptaPDF) y de [kret-pdf-engine](https://github.com/no0bie/kret-pdf-engine) (C11, AGPL-3.0-only). Integra los rellenos densos de intervalos por lotes de cuatro subfilas, hasta 24 × 2048 muestras por píxel. Conserva en memoria las dos últimas páginas pequeñas de la sesión.
 - **[LaminaPDF](https://github.com/SecureCMD/laminapdf)**, **[kret-pdf-engine](https://github.com/no0bie/kret-pdf-engine)** y **[BoquitaPDF](https://github.com/AlekJulM/BoquitaPDF)**: motores propios (kret-pdf-engine y BoquitaPDF en C11 desde cero, sin MuPDF ni PDFium) que CMake descarga y compila desde su repositorio, en la versión fijada en su adaptador. Todos dibujan con todos los núcleos.
 - **[KriptaPDF](https://github.com/Kripta-Studios/KriptaPDF)** (de Kripta Studios; en X `@JinskuKripta`): motor en C11 (AGPL-3.0), **obra derivada de [kret-pdf-engine](https://github.com/no0bie/kret-pdf-engine), de no0bie**: parte de su v0.1.0, adapta piezas de su etiqueta `arena-5f0974a` y conserva su API y su adaptador. Adapta también, con su licencia MIT, el Deflate continuo de la imagen gigante de [Quijote 2](https://github.com/DVerdeV/quijote) v2.0.0 (de DVerdeV), y reimplementa ideas de Quijote 2, BoquitaPDF y otros lectores; todo acreditado en su `NOTICE`. Lo propio: lista de dibujo por franjas, lector de fuentes incrustadas (TrueType, CFF, Type 1, Type0/CID, sin FreeType), Type3, CCITT, mallas 4/6/7, máscaras, contenido opcional y capas de rendimiento detrás de macros `KRIPTA_*`. Trae libdeflate 1.24 (MIT). Descifra documentos protegidos, lee JBIG2 y JPEG 2000 con código propio y, en macOS, reparte las cadenas largas de rondas modulares de las funciones tipo 4 entre la CPU y la GPU (Metal), con el mismo dibujo. En «The Two Towers», el borde lleva el área que cubre en cada píxel también en las figuras sueltas de un trazado muy denso, en lo que se pinta dentro de un recorte curvo, en los remates de los trazos, en los sombreados recortados y en la caja de los formularios; DeviceCMYK usa el color de las tintas de imprenta, y lee CMap predefinidos, perfiles ICC de matriz y JPEG, JPEG 2000 y CCITT poco comunes. CMake lo descarga y compila desde su repositorio, en la etiqueta fijada (`The_Two_Towers_53b5cea`, commit `53b5cea`). Dibuja con todos los núcleos.
 - **[Quijote](https://github.com/DVerdeV/quijote)**: motor propio sobre MuPDF 1.28.7, que CMake descarga y compila desde su repositorio, en la versión fijada en su adaptador. Dibuja con motores propios lo que a un rasterizador corriente le cuesta minutos (geometría más fina que un píxel, patrones anidados, funciones larguísimas, imágenes y mallas enormes) y deja el resto a MuPDF. Reparte el trabajo entre todos los núcleos.

@@ -1,7 +1,7 @@
 {
   "id": "puntillista",
   "orden": 10,
-  "nota": "hecho a medida para la arena",
+  "nota": "derivado de KriptaPDF y kret-pdf-engine",
   "autor": "felipebasurto",
   "repo": "medir/adaptadores/puntillista",
   "comando": "estandar"

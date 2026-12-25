@@ -4,5 +4,8 @@
   "nota": "derivado de KriptaPDF y kret-pdf-engine",
   "autor": "felipebasurto",
   "repo": "medir/adaptadores/puntillista",
-  "comando": "estandar"
+  "comando": "estandar",
+  "parientes": [
+    {"de": "mupdf", "tipo": "motor", "que": "MuPDF abre el documento y dibuja lo que él no reconoce", "prueba": "medir/adaptadores/puntillista/README.md"}
+  ]
 }

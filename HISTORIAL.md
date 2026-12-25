@@ -540,3 +540,12 @@ El usuario pidió endurecer la arena, «pero no más difícil sin sentido, de ma
 - **Tras quitarlas, siete lectores dibujan bien todas**: MuPDF, SumatraPDF, Legio, El Puntillista, Sangría, H1st0ry y Darkline. Los tres últimos son motores propios.
 - **La clasificación, antes y después** (mismas mediciones en todo lo demás): H1st0ry pasa de 2.º a 1.º (99,3 → 96,1), Sangría de 8.º a 2.º (93,7 → 94,3) y KriptaPDF de 1.º a 3.º (99,5 → 93,6). Bajan sobre todo Churro (95,2 → 84,1), Solstice (98,8 → 89,1), Parrocha, BoquitaPDF y COBOL PDF, que tardan en los documentos normales, y suben un par de puntos LaminaPDF, Quijote, MuPDF y PDFium. En Interactividad gana LaminaPDF, con un 87 %: nadie llega al tope.
 - Thorpedf se midió dos veces: durante la primera, otra tarea cargó el Mac once segundos. Cuenta la segunda.
+
+## El árbol genealógico (25-12-2026)
+
+Idea del usuario: una sección que enseñe quién hereda de quién. Cada parentesco se comprobó en el código de la versión medida (dependencias, `NOTICE`, créditos), no en nuestras notas, y enlaza a su prueba.
+
+- **Tres tipos**: usa su motor, nace de su código o lleva piezas suyas. La diferencia de nota con el padre solo se enseña en los dos primeros: heredar un decodificador no dice nada de la nota.
+- **Lo que salió al comprobarlo**: Cota PDF usa `hayro-jpeg2000`, y Centollo, que cambió Hayro por un motor propio en la 1.0.0, conserva sus decodificadores CCITT, JBIG2 y JPEG 2000. El JBIG2 de pdf.js 6 es el de PDFium compilado a WebAssembly.
+- **Fuera, a propósito**: lo que se parece sin que el autor lo cite (está en `LECTORES.md`), porque un dibujo en la web suena a acusación y varias notas son de versiones antiguas; y fuentes, tablas e ideas (las tipografías de Foxit de PDFium las llevan cinco lectores).
+- El grupo del final se llama «Sin parentesco declarado», no «originales»: no se ha comparado a todos con todos.

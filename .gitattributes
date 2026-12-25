@@ -21,6 +21,7 @@ docs/reales.js         merge=ours
 docs/corrientes.js     merge=ours
 docs/tokens.js         merge=ours
 docs/historial.js      merge=ours
+docs/parientes.js      merge=ours
 medir/historial.json   merge=ours
 docs/i18n/idiomas.js   merge=ours
 docs/_headers          merge=ours

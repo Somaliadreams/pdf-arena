@@ -9,6 +9,7 @@ const I = window.ARENA_INTERACTIVIDAD || null;
 const V = window.ARENA_REALES || null;
 const P = window.ARENA_CORRIENTES || null;
 const T = window.ARENA_TOKENS || null;
+const F = window.ARENA_PARIENTES || null;
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -1086,6 +1087,102 @@ function seccionInteractividad() {
     </ul>`;
 }
 
+// ------------------------------------------------------------------ el árbol genealógico
+
+// Quién hereda de quién (docs/parientes.js). El primer padre de cada uno lo coloca en el árbol; los demás se dicen en su
+// tarjeta. Un padre puede no competir (Hayro).
+const FRASE_PARIENTE = { motor: 'parienteMotor', deriva: 'parienteDeriva', piezas: 'parientePiezas' };
+const queHereda = (id, x) => td('parientes', `${id}:${x.de}`, x.que);
+const pruebaDe = (id, x, quien) => `<a href="${esc(x.prueba)}" target="_blank" rel="noopener" aria-label="${esc(t('arbolPruebaAria', quien))}">${t('arbolPrueba')}</a>`;
+let ARBOL = null;
+function datosArbol() {
+  if (ARBOL) return ARBOL;
+  const D = datosPortada();
+  const nodos = new Map(D.lectores.map(l => [l.id, { id: l.id, l, n: corto(l.n), m: l.m, hijos: [], padres: [] }]));
+  for (const [id, x] of Object.entries(F.antepasados)) nodos.set(id, { id, l: null, n: td('antepasados', id, x.nombre), repo: x.repo, m: null, hijos: [], padres: [] });
+  for (const [id, xs] of Object.entries(F.de)) {
+    const yo = nodos.get(id);
+    if (!yo) continue; // aún sin medir: no está en los datos
+    yo.padres = xs.filter(x => nodos.has(x.de));
+    if (yo.padres.length) nodos.get(yo.padres[0].de).hijos.push(yo);
+  }
+  const porNota = (a, b) => (b.m ?? -1) - (a.m ?? -1);
+  nodos.forEach(n => n.hijos.sort(porNota));
+  const cuantos = n => n.hijos.reduce((s, h) => s + 1 + cuantos(h), 0);
+  const mejor = n => Math.max(...n.hijos.map(h => h.m ?? -1));
+  const familias = [...nodos.values()].filter(n => !n.padres.length && n.hijos.length)
+    .sort((a, b) => cuantos(b) - cuantos(a) || mejor(b) - mejor(a));
+  const sueltos = [...nodos.values()].filter(n => n.l && !n.padres.length && !n.hijos.length).sort(porNota);
+  ARBOL = { nodos, familias, sueltos, cuantos };
+  return ARBOL;
+}
+const notaArbol = n => (n.m != null ? pc(n.m, 1) : n.l && n.l.e ? `<span role="img" aria-label="${esc(t('sinMedir'))}">${esc(n.l.e)}</span>` : `<small>${t('arbolFuera')}</small>`);
+const nombreArbol = n => (n.l ? `<button type="button" class="ar-nom" data-id="${esc(n.id)}">${esc(n.n)}</button>`
+  : `<a class="ar-nom" href="${esc(n.repo)}" target="_blank" rel="noopener">${esc(n.n)}</a>`);
+function tarjetaArbol(n) {
+  const { nodos } = datosArbol();
+  const [x, ...otros] = n.padres;
+  const padre = x && nodos.get(x.de);
+  // La diferencia con el padre solo dice algo si se ha heredado el motor, no un decodificador.
+  const d = padre && padre.m != null && n.m != null && x.tipo !== 'piezas' ? (n.m - padre.m) * 100 : null;
+  const dif = d == null ? '' : `<span class="ar-d ${d >= 0.05 ? 'mas' : d <= -0.05 ? 'menos' : ''}">${t('arbolDif', `${d >= 0.05 ? '+' : d <= -0.05 ? '−' : ''}${coma(Math.abs(d), 1)}`)}</span>`;
+  const marca = padre && padre.m != null && d != null ? `;--p:${padre.m.toFixed(4)}` : '';
+  return `<div class="ar-t${x ? '' : ' raiz'}">
+      <div class="ar-q">${nombreArbol(n)}
+        ${x ? `<p><b class="ar-tipo ${x.tipo}">${t(`arbolTipo_${x.tipo}`)}</b> ${esc(queHereda(n.id, x))} · ${pruebaDe(n.id, x, n.n)}</p>` : ''}
+        ${otros.map(o => `<p><b class="ar-tipo ${o.tipo}">${t(FRASE_PARIENTE[o.tipo], esc(nodos.get(o.de).n))}</b> ${esc(queHereda(n.id, o))} · ${pruebaDe(n.id, o, n.n)}</p>`).join('')}</div>
+      <div class="ar-m"><b>${notaArbol(n)}</b>${dif}${n.m != null ? `<i class="ar-b${marca ? ' conp' : ''}" style="--v:${n.m.toFixed(4)}${marca}"></i>` : ''}</div>
+    </div>`;
+}
+function seccionArbol() {
+  const A1 = datosArbol();
+  const seVe = n => (n.l && !ocultos.has(n.id)) || n.hijos.some(seVe);
+  const rama = n => {
+    const hs = n.hijos.filter(seVe);
+    return hs.length ? `<ul class="ar-h">${hs.map(h => `<li class="${h.padres[0].tipo}">${tarjetaArbol(h)}${rama(h)}</li>`).join('')}</ul>` : '';
+  };
+  const familias = A1.familias.filter(n => n.hijos.some(seVe) || seVe(n));
+  const sueltos = A1.sueltos.filter(seVe);
+  const heredan = [...A1.nodos.values()].filter(n => n.padres.length).length;
+  return `
+    <h1>${t('arbolTit')}</h1>
+    <div class="entrada">
+      <p>${t('arbolIntro1', heredan, A.lectores.length)}</p>
+      <p>${t('arbolIntro2')}</p>
+    </div>
+    ${familias.length || sueltos.length ? '' : sinLectores()}
+    ${familias.length ? `<ul class="ar-ley">${['motor', 'deriva', 'piezas'].map(k => `<li><i class="${k}"></i>${t(`arbolLey_${k}`)}</li>`).join('')}<li><i class="padre"></i>${t('arbolLeyPadre')}</li></ul>` : ''}
+    ${familias.map(n => `<div class="ar-f">${tarjetaArbol(n)}${rama(n)}</div>`).join('')}
+    ${sueltos.length ? `<h2>${t('arbolSueltos')}</h2><p class="entrada">${t('arbolSueltosTexto')}</p>
+    <div class="ar-s">${sueltos.map(n => `<button type="button" data-id="${esc(n.id)}"><span>${esc(n.n)}</span><b>${notaArbol(n)}</b></button>`).join('')}</div>` : ''}`;
+}
+// Las familias más grandes, en la portada: el padre y sus hijos, de mejor a peor.
+function familiasPortada() {
+  const { familias } = datosArbol();
+  const fila = (n, css) => `<button type="button" class="${css}" data-id="${esc(n.id)}"><span>${esc(n.n)}</span><b>${notaArbol(n)}</b>${n.m != null ? `<i style="--v:${n.m.toFixed(4)}"></i>` : ''}</button>`;
+  return `<section class="band" id="familias" style="background:var(--field)">
+  <div class="wrap">
+    <div class="head"><h2>${t('famTit')}</h2><p class="lede">${t('famLede')}</p></div>
+    <div class="fams">${familias.slice(0, 4).map(n => `<div class="fam">
+      ${n.l ? fila(n, 'fam-p') : `<div class="fam-p"><span>${esc(n.n)}</span><b>${notaArbol(n)}</b></div>`}
+      <div class="fam-h">${n.hijos.slice(0, 4).map(h => fila(h, `fam-i ${h.padres[0].tipo}`)).join('')}
+      ${n.hijos.length > 4 ? `<a href="#arbol">${t('famMas', n.hijos.length - 4)}</a>` : ''}</div></div>`).join('')}</div>
+    <p class="fam-ver"><a href="#arbol">${t('famVer')}</a></p>
+  </div>
+</section>`;
+}
+// En la ficha: de quién hereda y quién hereda de él.
+function parentescoFicha(id) {
+  if (!F) return '';
+  const { nodos } = datosArbol();
+  const yo = nodos.get(id);
+  const nom = n => (n.l ? `<button type="button" class="enlace" data-ficha="${esc(n.id)}">${esc(n.n)}</button>` : `<a href="${esc(n.repo)}" target="_blank" rel="noopener">${esc(n.n)}</a>`);
+  const de = yo.padres.map(x => `${t(FRASE_PARIENTE[x.tipo], nom(nodos.get(x.de)))} ${esc(queHereda(id, x))} · ${pruebaDe(id, x, yo.n)}`);
+  const hijos = [...nodos.values()].filter(n => n.padres.some(x => x.de === id)).sort((a, b) => (b.m ?? -1) - (a.m ?? -1));
+  if (hijos.length) de.push(t('fichaHeredan', hijos.map(nom).join(', ')));
+  return de.length ? `<div class="ficha-fam"><b><a href="#arbol">${t('navArbol')}</a></b>${de.map(x => `<p>${x}</p>`).join('')}</div>` : '';
+}
+
 // ------------------------------------------------------------------ portada
 
 // Los motores de siempre, que se miden como referencia. Los demás llegaron a la arena por un pull request.
@@ -1104,7 +1201,7 @@ const fechaCorta = f => {
 const arroba = a => String(a || '').replace(/^@/, '');
 // Nombre corto, para titulares y etiquetas: sin versión ni paréntesis.
 const corto = n => {
-  const c = n.replace(/\s*\(.*\)\s*/g, ' ').replace(/\s+v?\d[\w.\-]*$/, '').trim();
+  const c = n.replace(/\s*\(.*\)\s*/g, ' ').replace(/\s+[+/]\s.*$/, '').replace(/\s+v?\d[\w.\-]*$/, '').trim();
   return c.length > 16 ? c.split(/\s+/)[0] : c;
 };
 const bestias = () => t('bestias') || {};
@@ -1371,6 +1468,8 @@ function seccionPortada() {
     <div class="axes" id="axes"></div>
   </div>
 </section>
+
+${F ? familiasPortada() : ''}
 
 <section class="band dark" id="monstruos">
   <div class="wrap">
@@ -1932,6 +2031,7 @@ python3 medir/arena.py medir --lectores ${l.id}`;
         <button class="btn" type="button" data-copiar="${esc(urlFicha(l))}">${ICONO_ENLACE}${t('copiarEnlace')}</button>
         <span class="ok" role="status"></span></div></div>
       <div>${l.m == null ? '' : radar(l, 220, { labels: 1, pad: 40 })}</div></div>
+    ${parentescoFicha(l.id)}
     ${l.m == null ? '' : `<div class="axl">${D.AX.map(a => `<div class="axr"><a href="${a.href}">${esc(a.n)}</a><span class="t"><i style="width:${((l.ax[a.k] || 0) * 100).toFixed(1)}%"></i></span><span>${l.ax[a.k] == null ? '—' : esc(a.c(l))}</span></div>`).join('')}</div>`}
     ${it ? `<p class="small mute">${it}</p>` : ''}
     ${historial(l)}
@@ -2038,7 +2138,8 @@ const tablas = () => [
   ['panorama', t('navPanorama')], ...(P ? [['corrientes', t('navCorrientes')]] : []), ...(V ? [['reales', t('navReales')]] : []),
   ['rendimiento', t('navRendimiento')], ...(I ? [['interactividad', t('navInteractividad')]] : []), ['dibujos', t('navDibujos')],
   ...(E ? [['estabilidad', t('navEstabilidad')]] : []),
-  ...(C ? [['conformidad', t('navConformidad')]] : []), ['metodo', t('navMetodo')],
+  ...(C ? [['conformidad', t('navConformidad')]] : []),
+  ...(F ? [['arbol', t('navArbol')]] : []), ['metodo', t('navMetodo')],
 ];
 
 function pintarCabecera() {
@@ -2095,13 +2196,14 @@ function seccionActual() {
   if (base === 'interactividad' && I) return base;
   if (base === 'reales' && V) return base;
   if (base === 'corrientes' && P) return base;
+  if (base === 'arbol' && F) return base;
   if (['panorama', 'rendimiento', 'dibujos', 'metodo'].includes(base)) return base;
   return A.pruebas.some(p => p.id === base) ? base : 'resumen';
 }
 
 const TITULOS = {
   dibujos: 'tituloDibujos', metodo: 'navMetodo', estabilidad: 'navEstabilidad', conformidad: 'navConformidad',
-  interactividad: 'navInteractividad', reales: 'navReales', corrientes: 'navCorrientes', rendimiento: 'navRendimiento', panorama: 'navPanorama',
+  interactividad: 'navInteractividad', reales: 'navReales', corrientes: 'navCorrientes', rendimiento: 'navRendimiento', panorama: 'navPanorama', arbol: 'arbolTit',
 };
 
 // Qué control es, para encontrarlo después de repintar.
@@ -2131,6 +2233,7 @@ function pintar(volverArriba = false) {
       : sec === 'interactividad' ? seccionInteractividad()
       : sec === 'reales' ? seccionReales()
       : sec === 'corrientes' ? seccionCorrientes()
+      : sec === 'arbol' ? seccionArbol()
       : sec === 'rendimiento' ? seccionRendimiento()
       : sec === 'panorama' ? seccionResumen()
       : seccionPrueba(p);
@@ -2138,7 +2241,7 @@ function pintar(volverArriba = false) {
   }
   pintada = sec;
   if (sec === 'resumen') montarPortada();
-  else if (sec !== 'metodo') plegarExplicacion(sec);
+  else if (sec !== 'metodo' && sec !== 'arbol') plegarExplicacion(sec);
   main.querySelectorAll('.desliza').forEach((d, i) => { if (corridas[i]) d.scrollLeft = corridas[i]; });
   if (lista && $('#filtro .pop')) $('#filtro .pop').scrollTop = lista;
   if (foco) {
@@ -2236,8 +2339,12 @@ document.addEventListener('click', ev => {
   const cp = ev.target.closest('[data-copiar]');
   if (cp) { copiar(cp.dataset.copiar, cp.parentElement.querySelector('.ok')); return; }
   if (fichaDlg.contains(ev.target) && (ev.target.closest('.x') || ev.target === fichaDlg)) { cerrarFicha(); return; }
+  // «Árbol genealógico» en una ficha abierta desde el propio árbol: la dirección no cambia, así que basta con cerrarla.
+  if (pintada === 'arbol' && fichaDlg.contains(ev.target) && ev.target.closest('a[href="#arbol"]')) { cerrarFicha(); return; }
+  const pariente = ev.target.closest('[data-ficha]');
+  if (pariente) { ficha(pariente.dataset.ficha); $('#ficha').scrollTop = 0; $('#ficha-tit').focus({ preventScroll: true }); return; }
   const quien = ev.target.closest('#contenido [data-id]');
-  if (quien && pintada === 'resumen' && !quien.matches('.radar-poly')) { ficha(quien.dataset.id); return; }
+  if (quien && (pintada === 'resumen' || pintada === 'arbol') && !quien.matches('.radar-poly')) { ficha(quien.dataset.id); return; }
   if (ev.target.closest('#patro-x')) {
     $('#patro').hidden = true;
     try { localStorage.setItem(CLAVE_PATRO, 'no'); } catch (_) { /* sin almacenamiento */ }

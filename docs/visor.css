@@ -681,3 +681,77 @@ a.etiqueta-na:hover { text-decoration: underline; }
 @keyframes latido { 40% { transform: scale(1.06); } }
 @media (prefers-reduced-motion: reduce) { .contador.hecho .ct-n { animation: none; } }
 @media (max-width: 420px) { .contador { grid-template-columns: minmax(0, 1fr); } .contador .ct-n { grid-row: auto; } }
+
+/* El árbol genealógico: cada familia, con sus ramas a la derecha del padre; el trazo dice qué se hereda. */
+.ar-ley { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 0 0 22px; padding: 0; list-style: none; font-size: 14px; color: var(--mute); }
+.ar-ley li { display: flex; align-items: center; gap: 9px; }
+.ar-ley i { width: 26px; border-top: 3px solid var(--ink); }
+.ar-ley i.deriva { border-top: 5px double var(--mag); }
+.ar-ley i.piezas { border-top: 2px dashed var(--mute); }
+.ar-ley i.padre { width: 2px; height: 14px; border: 0; background: var(--mag); }
+.ar-f { display: grid; grid-template-columns: minmax(200px, 270px) minmax(0, 1fr); gap: 0 34px; align-items: center; padding: 26px 0; border-top: 1px solid var(--line); max-width: 1240px; }
+.ar-t { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: 6px 20px; align-items: center; padding: 12px 16px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--paper); }
+.ar-t.raiz { grid-template-columns: minmax(0, 1fr); border: 1.5px solid var(--ink); padding: 18px; position: relative; }
+.ar-t.raiz::after { content: ""; position: absolute; left: 100%; top: 50%; width: 17px; border-top: 2px solid var(--line-2); }
+.ar-nom { display: inline; padding: 0; border: 0; background: none; font: inherit; font-weight: 700; font-size: 17px; text-align: start; color: inherit; text-decoration: none; cursor: pointer; }
+.ar-t.raiz .ar-nom { font-family: Archivo, sans-serif; font-stretch: 112%; font-weight: 820; font-size: 22px; line-height: 1.15; }
+.ar-nom:hover { text-decoration: underline; color: var(--mag); }
+.ar-q p { font-size: 13.5px; line-height: 1.45; color: var(--mute); }
+.ar-tipo { font-weight: 650; color: var(--ink); }
+.ar-m { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 4px 10px; }
+.ar-m b { font-family: Archivo, sans-serif; font-stretch: 112%; font-weight: 820; font-size: 20px; line-height: 1; white-space: nowrap; }
+.ar-t.raiz .ar-m b { font-size: 30px; }
+.ar-m b small { font: 500 13px Inter, sans-serif; color: var(--mute); }
+.ar-d { max-width: 12ch; font-size: 12px; line-height: 1.25; color: var(--mute); }
+.ar-d.mas { color: var(--verde); font-weight: 650; }
+.ar-b { position: relative; grid-column: 1 / -1; height: 6px; margin-top: 4px; border-radius: 3px; background: linear-gradient(var(--ink), var(--ink)) 0 / calc(var(--v) * 100%) 100% no-repeat, var(--field); }
+.ar-b.conp::after { content: ""; position: absolute; left: calc(var(--p) * 100% - 1px); top: -4px; bottom: -4px; width: 2px; background: var(--mag); }
+.ar-h { list-style: none; margin: 0; padding: 0; }
+.ar-h > li { position: relative; padding: 5px 0 5px 22px; margin-left: -17px; }
+.ar-h > li::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; border-left: 2px solid var(--line-2); }
+.ar-h > li:first-child::before { top: 50%; }
+.ar-h > li:last-child::before { bottom: 50%; }
+.ar-h > li:only-child::before { display: none; }
+.ar-h > li::after { content: ""; position: absolute; left: 0; top: calc(50% - 1.5px); width: 22px; border-top: 3px solid var(--ink); }
+.ar-h > li.deriva::after { border-top: 5px double var(--mag); top: calc(50% - 2.5px); }
+.ar-h > li.piezas::after { border-top: 2px dashed var(--mute); top: calc(50% - 1px); }
+/* Los nietos, y todo en el móvil: debajo de su padre, sangrados. */
+.ar-h .ar-h { margin-left: 34px; }
+.ar-h > li:has(> .ar-h)::after { top: 34px; }
+@media (max-width: 860px) {
+  .ar-f { grid-template-columns: minmax(0, 1fr); }
+  .ar-t.raiz::after { display: none; }
+  .ar-f > .ar-h { margin-left: 34px; }
+  .ar-h > li:first-child::before, .ar-h > li:only-child::before { display: block; top: 0; }
+}
+@media (max-width: 560px) {
+  .ar-t:not(.raiz) { grid-template-columns: minmax(0, 1fr); padding: 12px 14px; }
+}
+.ar-s { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; max-width: 1240px; }
+.ar-s button { display: flex; justify-content: space-between; gap: 10px; padding: 10px 14px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--paper); text-align: start; cursor: pointer; }
+.ar-s button:hover { border-color: var(--ink); }
+.ar-s span { font-weight: 600; }
+.ar-s b { white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* Las familias, en la portada. */
+.fams { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 16px; align-items: start; }
+.fam { border: 1.5px solid var(--ink); border-radius: 14px; background: var(--paper); padding: 18px; }
+.fam-p, .fam-i { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: baseline; width: 100%; padding: 0; border: 0; background: none; text-align: start; }
+button.fam-p, .fam-i { cursor: pointer; }
+.fam-p { font-family: Archivo, sans-serif; font-stretch: 112%; font-weight: 820; font-size: 20px; line-height: 1.15; }
+.fam-p b { font-weight: 820; }
+.fam-p small { font: 500 13px Inter, sans-serif; color: var(--mute); }
+.fam button i { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: linear-gradient(var(--ink), var(--ink)) 0 / calc(var(--v) * 100%) 100% no-repeat, var(--field); }
+.fam-h { display: grid; gap: 12px; margin: 14px 0 0 5px; padding-left: 20px; border-left: 2px solid var(--line-2); font-size: 15px; }
+.fam-h a { font-size: 13.5px; color: var(--mute); }
+.fam-i { position: relative; }
+.fam-i span { font-weight: 600; }
+.fam-i::before { content: ""; position: absolute; left: -20px; top: 10px; width: 13px; border-top: 3px solid var(--ink); }
+.fam-i.deriva::before { border-top: 5px double var(--mag); }
+.fam-i.piezas::before { border-top: 2px dashed var(--mute); }
+.fam button:hover span { text-decoration: underline; }
+.fam-ver { margin-top: 22px; font-weight: 650; }
+
+.ficha-fam { display: grid; gap: 3px; border-left: 3px solid var(--mag); padding: 2px 0 2px 14px; font-size: 14px; }
+.ficha-fam p { color: var(--mute); }
+.enlace { padding: 0; border: 0; background: none; font: inherit; color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }

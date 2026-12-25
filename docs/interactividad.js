@@ -163,7 +163,7 @@ window.ARENA_INTERACTIVIDAD = {
   },
   {
    "id": "churro",
-   "nombre": "Churro (con chocolate) 2.1 (PHP 8.6.0)",
+   "nombre": "Churro (con chocolate) 2.2 (PHP 8.6.0)",
    "nota": "PHP sin extensiones de dibujo: se escribe su propio código máquina",
    "autor": "williamgds",
    "emoji": null
@@ -1134,28 +1134,28 @@ window.ARENA_INTERACTIVIDAD = {
    "dibujo": {}
   },
   "churro": {
-   "inter": 0.347,
+   "inter": 0.6234,
    "ms": {
-    "pasar": 22.17,
-    "abrir": 347.96,
-    "ampliar": 28.83,
-    "scroll": 1.57,
-    "salto": 5.78,
-    "zoom": 9.61,
-    "gigante": 1243.76
+    "pasar": 4.31,
+    "abrir": 46.73,
+    "ampliar": 22.36,
+    "scroll": 1.5,
+    "salto": 5.23,
+    "zoom": 9.67,
+    "gigante": 676.97
    },
    "p90": {
-    "pasar": 610.42,
-    "abrir": 1773.44,
-    "ampliar": 3015.59
+    "pasar": 30.27,
+    "abrir": 102.64,
+    "ampliar": 60.07
    },
    "malas": {
     "pasar": [
-     3,
+     0,
      575
     ],
     "abrir": [
-     1,
+     2,
      57
     ],
     "ampliar": [
@@ -1164,16 +1164,16 @@ window.ARENA_INTERACTIVIDAD = {
     ]
    },
    "notas": {
-    "pasar": 0.2769,
-    "abrir": 0.0,
-    "ampliar": 0.202,
+    "pasar": 0.7026,
+    "abrir": 0.2881,
+    "ampliar": 0.5551,
     "scroll": 1.0,
     "salto": 1.0,
     "zoom": 1.0,
-    "gigante": 0.6365
+    "gigante": 0.792
    },
-   "abrir": 507.37,
-   "zoom1000": 5.88,
+   "abrir": 34.69,
+   "zoom1000": 5.23,
    "estados": {
     "scroll": "ok",
     "zoom": "ok",

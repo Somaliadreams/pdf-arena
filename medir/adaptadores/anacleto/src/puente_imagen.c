@@ -186,6 +186,14 @@ static void mirar_decode(const PdfObj *obj, FuenteImagen *f, int prof) {
     }
 }
 
+static const PdfObj *parms_de_obj(const PdfObj *dic, int i) {
+    const PdfObj *p = pdf_dict_get(dic, "DecodeParms");
+    if (!p) p = pdf_dict_get(dic, "DP");
+    if (!p) return NULL;
+    if (pdf_tipo(p) == PDF_ARRAY) return pdf_array_get(p, i);
+    return i == 0 ? p : NULL;
+}
+
 static int filtro_ya_decodificado(const char *n) {
     return strcmp(n, "FlateDecode") == 0 || strcmp(n, "Fl") == 0 ||
            strcmp(n, "ASCIIHexDecode") == 0 || strcmp(n, "AHx") == 0 ||
@@ -201,9 +209,33 @@ static ImFiltro filtro_pendiente(const char *n) {
     return IM_FILTRO_OTRO;
 }
 
-// pdf_stream corta en el primer filtro que no entiende: los anteriores ya se
-// decodificaron y los que quedan (él y los siguientes) se declaran aquí para
-// que imagen.c no vuelva a decodificar los primeros.
+// Localiza el primer filtro pendiente; si es /JBIG2Decode devuelve su flujo
+// /JBIG2Globals (en /DecodeParms o /DP, simple o array paralelo a /Filter).
+static const PdfObj *jbig2_globals_de(const PdfObj *obj, int *es_jbig2) {
+    if (es_jbig2) *es_jbig2 = 0;
+    const PdfObj *fs = pdf_dict_get(obj, "Filter");
+    if (!fs) return NULL;
+    int total = pdf_tipo(fs) == PDF_ARRAY ? pdf_array_len(fs) : 1;
+    if (total > 8) total = 8;  // pdf.c decodifica hasta 8 filtros
+    for (int i = 0; i < total; i++) {
+        const PdfObj *e = pdf_tipo(fs) == PDF_ARRAY ? pdf_array_get(fs, i) : fs;
+        const char *n = pdf_nombre(e);
+        if (!n) continue;
+        if (i == 0 && strcmp(n, "Crypt") == 0) continue;
+        if (filtro_ya_decodificado(n)) continue;
+        if (strcmp(n, "JBIG2Decode") != 0) return NULL;
+        if (es_jbig2) *es_jbig2 = 1;
+        const PdfObj *parms = parms_de_obj(obj, i);
+        if (!parms || pdf_tipo(parms) != PDF_DICT) return NULL;
+        const PdfObj *glob = pdf_dict_get(parms, "JBIG2Globals");
+        return (glob && pdf_tipo(glob) == PDF_STREAM) ? glob : NULL;
+    }
+    return NULL;
+}
+
+// pdf_stream corta en el primer filtro que no entiende (o tras 8 filtros): los
+// anteriores ya se decodificaron y los que quedan (él y los siguientes) se
+// declaran aquí para que imagen.c no vuelva a decodificar los primeros.
 static void mirar_filtros(const PdfObj *obj, FuenteImagen *f) {
     const PdfObj *fs = pdf_dict_get(obj, "Filter");
     if (!fs) return;
@@ -213,6 +245,8 @@ static void mirar_filtros(const PdfObj *obj, FuenteImagen *f) {
         const PdfObj *e = pdf_tipo(fs) == PDF_ARRAY ? pdf_array_get(fs, i) : fs;
         const char *n = pdf_nombre(e);
         if (!n) continue;  // pdf_stream salta los elementos que no son nombres
+        if (i >= 8) pendiente = 1;
+        if (!pendiente && i == 0 && strcmp(n, "Crypt") == 0) continue;
         if (!pendiente && filtro_ya_decodificado(n)) continue;
         pendiente = 1;
         if (f->n_filtros < 4) f->filtros[f->n_filtros++] = filtro_pendiente(n);
@@ -333,6 +367,17 @@ AEstado pdf_imagen_fuente(PdfDoc *d, const PdfObj *obj, FuenteImagen *f) {
     size_t n = 0;
     uint8_t *datos = pdf_stream(obj, &n);
     if (!datos) return A_ERR_FORMATO;
+
+    // Gancho de integración Wave 2 para WT2C (jbig2.h / jbig2.c):
+    // Cuando `es_jbig2` sea 1, decodificar `datos`/`n` con `jbig2_glob` (si no
+    // es NULL, obtener sus bytes con pdf_stream(jbig2_glob, &ng)), sustituir
+    // `datos`/`n`, liberar los búferes originales y ajustar `f->n_filtros`
+    // (0 si JBIG2Decode era el único filtro pendiente).
+    int es_jbig2 = 0;
+    const PdfObj *jbig2_glob = jbig2_globals_de(obj, &es_jbig2);
+    (void)es_jbig2;
+    (void)jbig2_glob;
+
     f->datos = datos;
     f->n_datos = n;
 

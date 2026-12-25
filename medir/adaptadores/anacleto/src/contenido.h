@@ -154,6 +154,9 @@ typedef struct Dispositivo {
     // Opcional: escala máxima del dispositivo (píxeles / unidad de página),
     // para que el salto rápido de texto subpíxel conozca el tamaño real en px.
     double (*escala_dispositivo)(void *ctx);
+    // Opcional: activa (k != 0) o desactiva (k == 0) el modo knockout para el
+    // grupo de relleno+trazo (B/B*/b/b*) con transparencia (ISO 32000-1 §11.7.4.4).
+    void (*grupo_knockout)(void *ctx, int k);
 } Dispositivo;
 
 // ------------------------------------------------------------------ límites

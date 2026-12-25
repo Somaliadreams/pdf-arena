@@ -44,6 +44,7 @@
 #include "color.h"
 #include "fuente.h"
 #include "jit.h"
+#include "trans.h"
 
 // ------------------------------------------------------------------ arena
 
@@ -121,6 +122,7 @@ typedef struct {
     const PdfObj *objeto;
     uint8_t *datos;
     size_t n;
+    int8_t autocontenido;  // -1 sin evaluar, 0 no cacheable, 1 autocontenido
 } FlujoCacheado;
 
 typedef struct {
@@ -141,14 +143,16 @@ static size_t hash_objeto(const PdfObj *o) {
     return (size_t)x;
 }
 
-static int cache_busca(const CacheFlujos *c, const PdfObj *o, const uint8_t **datos,
-                       size_t *n) {
+static int cache_busca_ext(const CacheFlujos *c, const PdfObj *o,
+                           const uint8_t **datos, size_t *n,
+                           int8_t *autocontenido) {
     if (!c->capacidad) return 0;
     size_t i = hash_objeto(o) & (c->capacidad - 1);
     while (c->tabla[i].objeto) {
         if (c->tabla[i].objeto == o) {
             *datos = c->tabla[i].datos;
             *n = c->tabla[i].n;
+            if (autocontenido) *autocontenido = c->tabla[i].autocontenido;
             return 1;
         }
         i = (i + 1) & (c->capacidad - 1);
@@ -156,9 +160,27 @@ static int cache_busca(const CacheFlujos *c, const PdfObj *o, const uint8_t **da
     return 0;
 }
 
+static int cache_busca(const CacheFlujos *c, const PdfObj *o, const uint8_t **datos,
+                       size_t *n) {
+    return cache_busca_ext(c, o, datos, n, NULL);
+}
+
+static void cache_fija_autocontenido(CacheFlujos *c, const PdfObj *o, int val) {
+    if (!c->capacidad) return;
+    size_t i = hash_objeto(o) & (c->capacidad - 1);
+    while (c->tabla[i].objeto) {
+        if (c->tabla[i].objeto == o) {
+            c->tabla[i].autocontenido = (int8_t)(val ? 1 : 0);
+            return;
+        }
+        i = (i + 1) & (c->capacidad - 1);
+    }
+}
+
 // Devuelve 1 si la caché se queda con `datos`; 0 si quien llama sigue siendo su
 // dueño (falló el crecimiento o ya había una entrada para ese objeto).
-static int cache_guarda(CacheFlujos *c, const PdfObj *o, uint8_t *datos, size_t n) {
+static int cache_guarda_ext(CacheFlujos *c, const PdfObj *o, uint8_t *datos,
+                            size_t n, int8_t autocontenido) {
     if (n > CACHE_BYTES_MAX - c->bytes) return 0;
     if (c->usadas * 4 >= c->capacidad * 3) {
         size_t ncap = c->capacidad ? c->capacidad * 2 : 64;
@@ -182,9 +204,14 @@ static int cache_guarda(CacheFlujos *c, const PdfObj *o, uint8_t *datos, size_t 
     c->tabla[i].objeto = o;
     c->tabla[i].datos = datos;
     c->tabla[i].n = n;
+    c->tabla[i].autocontenido = autocontenido;
     c->usadas++;
     c->bytes += n;
     return 1;
+}
+
+static int cache_guarda(CacheFlujos *c, const PdfObj *o, uint8_t *datos, size_t n) {
+    return cache_guarda_ext(c, o, datos, n, -1);
 }
 
 static void cache_suelta(CacheFlujos *c) {
@@ -724,6 +751,7 @@ typedef struct {
     int componentes;  // componentes de entrada
     int patron;       // espacio /Pattern (comp_base: componentes de la base de
                       // un patrón no coloreado, 0 en el coloreado)
+    int es_tinta;     // Separation / DeviceN (color inicial = 1.0 en cada componente)
     // Espacio indexado, o base de un patrón no coloreado (aplanada igual):
     EspTipo tipo_base;
     int comp_base;
@@ -800,11 +828,10 @@ static Color color_de(const Espacio *e, const double *comp, int n) {
         break;
     }
     case ESP_INDEXADO: {
-        // El componente llega de un operando del flujo: se acota en double
-        // antes del cast (fuera de rango sería indefinido) y se exige que
-        // trunque dentro de [0, hival], el rango de la paleta.
-        if (!(v[0] >= 0) || !(v[0] < (double)e->hival + 1.0)) break;
-        int idx = (int)v[0];
+        // ISO 32000-1 §8.6.6.3: los índices fuera de [0, hival] se acotan al
+        // extremo más cercano dentro del rango.
+        int hival = e->hival < 0 ? 0 : e->hival;
+        int idx = entero_acotado(v[0], 0, hival);
         if (e->paleta && e->comp_base > 0 &&
             (size_t)(idx + 1) * (size_t)e->comp_base <= e->n_paleta) {
             double pc[4] = {0, 0, 0, 0};
@@ -962,8 +989,14 @@ typedef struct {
     int64_t operaciones, limite_operaciones;
     int profundidad_maxima;
 
-    const PdfObj *mascara_actual;
     int cerrando;
+
+    // Contornos de recorte de texto (Tr 4-7) acumulados dentro de BT..ET:
+    // se aplican juntos como una sola ruta en ET (ISO 32000-1 §9.3.6).
+    int en_texto;
+    RutaContenido clip_texto;
+    Segmento *clip_texto_buf;
+    size_t clip_texto_cap;
 
     // Espacios de color ya preparados (ver ColorGuardado).
     ColorGuardado *colores;
@@ -1339,6 +1372,7 @@ static void analiza_espacio_obj(Interprete *it, const PdfObj *cs, Espacio *e, in
         return;
     }
     if (!strcmp(f, "Separation") || !strcmp(f, "DeviceN")) {
+        e->es_tinta = 1;
         e->componentes = 1;
         if (!strcmp(f, "DeviceN") && n > 1) {
             const PdfObj *nombres = resuelve(it, pdf_array_get(cs, 1));
@@ -1429,6 +1463,7 @@ static void analiza_espacio_valor(Interprete *it, const Valor *v, Espacio *e, in
         return;
     }
     if (!strcmp(n, "Separation") || !strcmp(n, "DeviceN")) {
+        e->es_tinta = 1;
         e->componentes = 1;
         if (!strcmp(n, "DeviceN") && v->u.lista.n > 1 && v->u.lista.v[1].tipo == V_ARRAY)
             e->componentes = v->u.lista.v[1].u.lista.n > 0 ? v->u.lista.v[1].u.lista.n : 1;
@@ -1711,8 +1746,20 @@ static void camino_rect(Interprete *it, double x, double y, double w, double h) 
 
 // ------------------------------------------------------------------ pintado
 
-// Se define tras abre_grupo_sombreado(); pinta() y mostrar() lo usan.
-static int abre_grupo_fusion(Interprete *it);
+// Se define tras abre_grupo_objeto(); pinta(), mostrar(), imagen() y sombreado() lo usan.
+static int abre_grupo_objeto(Interprete *it, double alfa);
+
+static PatronRelleno patron_relleno_actual(Interprete *it) {
+    const Estado *e = &it->estado;
+    PatronRelleno pr;
+    pr.objeto = e->patron_r;
+    Matriz ctm_pat = it->n_marcos > 0 ? it->marcos[it->n_marcos - 1].ctm_patron
+                                      : matriz_identidad();
+    pr.matriz = matriz_mul(matriz_de(dget(it, e->patron_r, "Matrix")), ctm_pat);
+    pr.color_base = e->color_base_r;
+    pr.sin_color = e->sin_color_r;
+    return pr;
+}
 
 static inline double escala_ctm_trazo(Matriz m) {
     double det = fabs(m.a * m.d - m.b * m.c);
@@ -1727,21 +1774,37 @@ static void pinta(Interprete *it, int rellena, int traza, int cierra, int regla)
     Clip clip = clip_actual(it);
     int oculto = it->oc_oculto > 0;
     int grupo = 0;
-    if (!oculto && it->camino.n > 0 && (rellena || traza))
-        grupo = abre_grupo_fusion(it);
+    int es_bm_no_normal = e->fusion && strcmp(e->fusion, "Normal") != 0;
+    // ISO 32000-1 §11.7.4.4: B/B*/b/b* con transparencia o fusión se componen
+    // como un solo objeto dentro de un grupo knockout no aislado.
+    int es_ko = !oculto && it->camino.n > 0 && rellena && traza &&
+                (e->opacidad_r < 1.0 || e->opacidad_t < 1.0 || es_bm_no_normal);
+    if (es_ko && it->disp->grupo_inicio && it->disp->grupo_fin) {
+        if (it->disp->grupo_knockout) it->disp->grupo_knockout(it->ctx, 1);
+        Grupo g;
+        memset(&g, 0, sizeof g);
+        g.mascara = e->smask;
+        g.mascara_luminancia = e->smask_lum;
+        g.fusion = e->fusion ? e->fusion : "Normal";
+        g.alfa = 1.0;
+        g.aislado = 0;
+        g.knockout = 1;
+        g.caja = it->caja_clip;
+        if (e->smask) {
+            g.ctm_local = e->smask_ctm;
+            g.hay_bbox_local = 1;
+        }
+        it->disp->grupo_inicio(it->ctx, &g);
+        grupo = 1;
+    } else if (!oculto && it->camino.n > 0 && (rellena || traza)) {
+        // ISO 32000-1 §11.6.5.3: cada objeto recibe su propia máscara suave.
+        grupo = abre_grupo_objeto(it, 1.0);
+    }
     if (it->camino.n > 0 && !oculto) {
         if (rellena && e->hay_patron_r) {
             // Relleno con patrón: no se sustituye por el color plano vigente.
             if (it->disp->rellenar_patron) {
-                PatronRelleno pr;
-                pr.objeto = e->patron_r;
-                Matriz ctm_pat = it->n_marcos > 0
-                                     ? it->marcos[it->n_marcos - 1].ctm_patron
-                                     : matriz_identidad();
-                pr.matriz =
-                    matriz_mul(matriz_de(dget(it, e->patron_r, "Matrix")), ctm_pat);
-                pr.color_base = e->color_base_r;
-                pr.sin_color = e->sin_color_r;
+                PatronRelleno pr = patron_relleno_actual(it);
                 it->disp->rellenar_patron(it->ctx, &it->camino, regla, &pr, &clip);
             }
         } else if (rellena && it->disp->rellenar)
@@ -1762,7 +1825,10 @@ static void pinta(Interprete *it, int rellena, int traza, int cierra, int regla)
                              gp, e->n_guion, fase, &clip);
         }
     }
-    if (grupo) it->disp->grupo_fin(it->ctx);
+    if (grupo) {
+        it->disp->grupo_fin(it->ctx);
+        if (es_ko && it->disp->grupo_knockout) it->disp->grupo_knockout(it->ctx, 0);
+    }
     if (e->hay_w) {
         e->hay_w = 0;
         if (!oculto && it->camino.n > 0) {
@@ -2066,13 +2132,91 @@ static void contorno_glifos(Interprete *it, Fuente *f, const uint8_t *s, size_t 
     }
 }
 
+static void clip_texto_anexar(Interprete *it, const RutaContenido *r) {
+    if (!r || r->n == 0) return;
+    if (r->n > SIZE_MAX - it->clip_texto.n) {
+        it->error = A_ERR_LIMITE;
+        return;
+    }
+    size_t necesita = it->clip_texto.n + r->n;
+    if (necesita > it->clip_texto_cap) {
+        size_t ncap = it->clip_texto_cap ? it->clip_texto_cap : 64;
+        while (ncap < necesita) {
+            if (ncap > SIZE_MAX / 2) {
+                ncap = necesita;
+                break;
+            }
+            ncap *= 2;
+        }
+        if (ncap > SIZE_MAX / sizeof(Segmento)) {
+            it->error = A_ERR_MEMORIA;
+            return;
+        }
+        Segmento *nuevo =
+            (Segmento *)a_realloc(it->clip_texto_buf, ncap * sizeof(Segmento));
+        if (!nuevo) {
+            it->error = A_ERR_MEMORIA;
+            return;
+        }
+        it->clip_texto_buf = nuevo;
+        it->clip_texto_cap = ncap;
+        it->clip_texto.seg = nuevo;
+        it->clip_texto.cap = ncap;
+    }
+    memcpy(it->clip_texto.seg + it->clip_texto.n, r->seg, r->n * sizeof(Segmento));
+    it->clip_texto.n += r->n;
+    it->clip_texto.caja = rect_union(it->clip_texto.caja, r->caja);
+}
+
+static void texto_fin(Interprete *it) {
+    it->en_texto = 0;
+    if (it->clip_texto.n > 0) {
+        clip_apunta(it, &it->clip_texto, REGLA_NO_CERO);
+        if (it->disp->recortar)
+            it->disp->recortar(it->ctx, &it->clip_texto, REGLA_NO_CERO);
+    }
+    it->clip_texto.n = 0;
+    it->clip_texto.caja = rect_vacio();
+}
+
+static int fuente_vertical(Interprete *it, const PdfObj *f) {
+    if (!f) return 0;
+    const PdfObj *enc = dget(it, f, "Encoding");
+    if (!enc) return 0;
+    if (pdf_tipo(enc) == PDF_NOMBRE) {
+        const char *n = pdf_nombre(enc);
+        return n && strcmp(n, "Identity-V") == 0;
+    }
+    if (pdf_tipo(enc) == PDF_DICT || pdf_tipo(enc) == PDF_STREAM) {
+        const PdfObj *wm = dget(it, enc, "WMode");
+        return wm && pdf_tipo(wm) == PDF_NUM && pdf_num(wm, 0) != 0;
+    }
+    return 0;
+}
+
 static void mostrar(Interprete *it, const unsigned char *s, size_t n) {
     Estado *e = &it->estado;
     if (n == 0) return;
     if (fuente_type3(e->fuente_obj)) {
-        int grupo = abre_grupo_fusion(it);
-        mostrar_type3(it, s, n);
-        if (grupo) it->disp->grupo_fin(it->ctx);
+        int grupo = abre_grupo_objeto(it, e->opacidad_r);
+        if (grupo) {
+            const PdfObj *sm = e->smask;
+            int sml = e->smask_lum;
+            const char *fus = e->fusion;
+            double op_r = e->opacidad_r;
+            e->smask = NULL;
+            e->smask_lum = 0;
+            e->fusion = "Normal";
+            e->opacidad_r = 1.0;
+            mostrar_type3(it, s, n);
+            e->smask = sm;
+            e->smask_lum = sml;
+            e->fusion = fus;
+            e->opacidad_r = op_r;
+            it->disp->grupo_fin(it->ctx);
+        } else {
+            mostrar_type3(it, s, n);
+        }
         return;
     }
     Matriz esc = {e->tam_fuente * e->escala_h, 0, 0, e->tam_fuente, 0, e->subida};
@@ -2083,9 +2227,40 @@ static void mostrar(Interprete *it, const unsigned char *s, size_t n) {
     Matriz matriz = matriz_mul(matriz_mul(esc, e->tm), e->ctm);
     int compuesta = e->fuente_obj == it->cache_tf_obj ? it->cache_tf_type0
                                                       : fuente_type0(e->fuente_obj);
+    int mr = e->modo_render;
+    int rellena_t = (mr == 0 || mr == 2 || mr == 4 || mr == 6);
+    int traza_t = (mr == 1 || mr == 2 || mr == 5 || mr == 6);
+    int usa_patron = e->hay_patron_r && rellena_t;
     int oculto = it->oc_oculto > 0;
-    int grupo = (!oculto && it->disp->texto) ? abre_grupo_fusion(it) : 0;
-    if (!oculto && it->disp->texto) {
+    int necesita_contorno = !oculto && (usa_patron || mr >= 4);
+    MarcaArena marca_t;
+    memset(&marca_t, 0, sizeof marca_t);
+    int marca_valida = 0;
+    RutaContenido ruta_local;
+    memset(&ruta_local, 0, sizeof ruta_local);
+    ruta_local.caja = rect_vacio();
+    int hay_ruta = 0;
+    if (necesita_contorno) {
+        Fuente *f = fuente_texto(it, e);
+        if (!f) {
+            it->error = A_ERR_MEMORIA;
+        } else {
+            marca_t = arena_marca(&it->arena_texto);
+            marca_valida = 1;
+            contorno_glifos(it, f, s, n, compuesta, codificacion_de(e->fuente_obj),
+                            matriz, &ruta_local);
+            hay_ruta = ruta_local.n > 0;
+        }
+    }
+    int dibuja_texto = !oculto && it->disp->texto && (!usa_patron || traza_t);
+    int dibuja_patron = !oculto && usa_patron && hay_ruta && it->disp->rellenar_patron;
+    int grupo = (dibuja_texto || dibuja_patron) ? abre_grupo_objeto(it, e->opacidad_r) : 0;
+    if (dibuja_patron) {
+        PatronRelleno pr = patron_relleno_actual(it);
+        Clip clip = clip_actual(it);
+        it->disp->rellenar_patron(it->ctx, &ruta_local, REGLA_NO_CERO, &pr, &clip);
+    }
+    if (dibuja_texto) {
         Texto t;
         memset(&t, 0, sizeof t);
         t.fuente = e->fuente;
@@ -2095,35 +2270,23 @@ static void mostrar(Interprete *it, const unsigned char *s, size_t n) {
         t.cadena = s;
         t.n = n;
         t.color = e->relleno;
-        t.modo_render = e->modo_render;
+        t.modo_render = usa_patron ? 1 : mr;
         Clip clip = clip_actual(it);
         it->disp->texto(it->ctx, &t, &clip);
-        if (grupo) {
-            it->disp->grupo_fin(it->ctx);
-            grupo = 0;
-        }
     }
-    // Tr 4-7: el texto también recorta. Se registra en el clip del intérprete
-    // (no en el estado del dispositivo) para que q/Q lo restaure como el de W.
-    if (!oculto && e->modo_render >= 4) {
-        Fuente *f = fuente_texto(it, e);
-        if (!f) {
-            it->error = A_ERR_MEMORIA;
+    if (grupo) it->disp->grupo_fin(it->ctx);
+    // Tr 4-7: el texto también recorta. Dentro de BT..ET se acumulan todos los
+    // contornos en una única ruta que se aplica en ET (ISO 32000-1 §9.3.6).
+    if (!oculto && mr >= 4 && hay_ruta) {
+        if (it->en_texto) {
+            clip_texto_anexar(it, &ruta_local);
         } else {
-            MarcaArena marca = arena_marca(&it->arena_texto);
-            RutaContenido ruta;
-            memset(&ruta, 0, sizeof ruta);
-            ruta.caja = rect_vacio();
-            contorno_glifos(it, f, s, n, compuesta, codificacion_de(e->fuente_obj),
-                            matriz, &ruta);
-            if (ruta.n > 0) {
-                clip_apunta(it, &ruta, REGLA_NO_CERO);
-                if (it->disp->recortar)
-                    it->disp->recortar(it->ctx, &ruta, REGLA_NO_CERO);
-            }
-            arena_rebobina(&it->arena_texto, marca);
+            clip_apunta(it, &ruta_local, REGLA_NO_CERO);
+            if (it->disp->recortar)
+                it->disp->recortar(it->ctx, &ruta_local, REGLA_NO_CERO);
         }
     }
+    if (marca_valida) arena_rebobina(&it->arena_texto, marca_t);
     double em = 0;
     int codigos = 0, espacios = 0;
     if (compuesta) {
@@ -2150,13 +2313,22 @@ static void mostrar(Interprete *it, const unsigned char *s, size_t n) {
 
 static void mostrar_tj(Interprete *it, const Valor *arr) {
     if (!arr || arr->tipo != V_ARRAY) return;
+    int vertical = fuente_vertical(it, it->estado.fuente_obj);
     for (int i = 0; i < arr->u.lista.n; i++) {
         const Valor *v = &arr->u.lista.v[i];
         if (v->tipo == V_CADENA) {
             mostrar(it, v->u.texto.p, v->u.texto.n);
         } else if (v->tipo == V_NUM) {
-            double ajuste = -v->u.num / 1000.0 * it->estado.tam_fuente * it->estado.escala_h;
-            it->estado.tm = matriz_mul((Matriz){1, 0, 0, 1, ajuste, 0}, it->estado.tm);
+            if (vertical) {
+                double ajuste = -v->u.num / 1000.0 * it->estado.tam_fuente;
+                it->estado.tm =
+                    matriz_mul((Matriz){1, 0, 0, 1, 0, ajuste}, it->estado.tm);
+            } else {
+                double ajuste =
+                    -v->u.num / 1000.0 * it->estado.tam_fuente * it->estado.escala_h;
+                it->estado.tm =
+                    matriz_mul((Matriz){1, 0, 0, 1, ajuste, 0}, it->estado.tm);
+            }
         }
     }
 }
@@ -2187,68 +2359,36 @@ static int empuja_estado(Interprete *it) {
     return 1;
 }
 
-static void reconciliar_mascara(Interprete *it) {
-    if (it->cerrando) {
-        if (it->mascara_actual && it->disp->grupo_fin) it->disp->grupo_fin(it->ctx);
-        it->mascara_actual = NULL;
-        return;
-    }
-    const PdfObj *deseada = it->estado.smask;
-    if (deseada == it->mascara_actual) return;
-    if (it->mascara_actual && it->disp->grupo_fin) it->disp->grupo_fin(it->ctx);
-    it->mascara_actual = deseada;
-    if (deseada && it->disp->grupo_inicio) {
-        Grupo g;
-        memset(&g, 0, sizeof g);
-        g.mascara = deseada;
-        g.mascara_luminancia = it->estado.smask_lum;
-        g.fusion = it->estado.fusion ? it->estado.fusion : "Normal";
-        // El alfa no estriado (/ca) es el que usan rellenos y sombreados; el
-        // estriado (/CA) sigue viajando en cada operación de trazo.
-        g.alfa = it->estado.opacidad_r;
-        g.caja = it->caja_clip;
-        g.ctm_local = it->estado.smask_ctm;
-        g.hay_bbox_local = 1;
-        it->disp->grupo_inicio(it->ctx, &g);
-    }
-}
-
-// Un sombreado suelto no pasa por reconciliar_mascara (no hay /SMask que abra
-// grupo), pero el /BM y el /ca del ExtGState solo llegan al dispositivo por
-// grupo_inicio. Si no hay grupo abierto y el estado pinta distinto de lo
-// normal, se abre uno alrededor del sombreado. Devuelve si lo abrió.
-static int abre_grupo_sombreado(Interprete *it) {
-    if (it->mascara_actual) return 0;
+// Abre un grupo temporal para un único objeto pintado (ISO 32000-1 §11.6.5.3):
+// la /SMask y el /BM se aplican a ese objeto, no a un grupo compartido por
+// operaciones consecutivas. `alfa` es el alfa de grupo (1.0 cuando la propia
+// operación ya aplica su opacidad; opacidad_r para texto y sombreados).
+static int abre_grupo_objeto(Interprete *it, double alfa) {
+    if (it->oc_oculto > 0) return 0;
     if (!it->disp->grupo_inicio || !it->disp->grupo_fin) return 0;
     const char *fusion = it->estado.fusion;
     int distinta = fusion && strcmp(fusion, "Normal") != 0;
-    if (!distinta && it->estado.opacidad_r >= 1) return 0;
+    int tiene_mask = it->estado.smask != NULL;
+    if (!tiene_mask && !distinta && alfa >= 1.0) return 0;
     Grupo g;
     memset(&g, 0, sizeof g);
+    g.mascara = it->estado.smask;
+    g.mascara_luminancia = it->estado.smask_lum;
     g.fusion = fusion ? fusion : "Normal";
-    g.alfa = it->estado.opacidad_r;
+    g.alfa = alfa;
     g.caja = it->caja_clip;
+    if (tiene_mask) {
+        g.ctm_local = it->estado.smask_ctm;
+        g.hay_bbox_local = 1;
+    }
     it->disp->grupo_inicio(it->ctx, &g);
     return 1;
 }
 
-// Un /BM distinto de Normal fuera de un grupo de transparencia solo llega al
-// dispositivo por grupo_inicio. Se abre un grupo no aislado alrededor de la
-// operación con alfa 1: la opacidad ya viaja en la propia operación y no debe
-// contarse dos veces.
-static int abre_grupo_fusion(Interprete *it) {
-    if (it->oc_oculto > 0) return 0;
-    if (it->mascara_actual) return 0;
-    if (!it->disp->grupo_inicio || !it->disp->grupo_fin) return 0;
-    const char *fusion = it->estado.fusion;
-    if (!fusion || strcmp(fusion, "Normal") == 0) return 0;
-    Grupo g;
-    memset(&g, 0, sizeof g);
-    g.fusion = fusion;
-    g.alfa = 1.0;
-    g.caja = it->caja_clip;
-    it->disp->grupo_inicio(it->ctx, &g);
-    return 1;
+static int bm_reconocido(const char *nombre) {
+    if (!nombre) return 0;
+    if (strcmp(nombre, "Normal") == 0 || strcmp(nombre, "Compatible") == 0) return 1;
+    return trans_modo_por_nombre(nombre) != TRANS_NORMAL;
 }
 
 static void aplica_extgstate(Interprete *it, const PdfObj *eg) {
@@ -2293,11 +2433,23 @@ static void aplica_extgstate(Interprete *it, const PdfObj *eg) {
     }
     o = dget(it, eg, "BM");
     if (o) {
-        // /BM puede ser un nombre o un array de nombres: vale el primero (los
-        // demás son alternativas para modos que el lector no soporte).
-        const PdfObj *bm = pdf_tipo(o) == PDF_ARRAY ? pdf_array_get(o, 0) : o;
-        const char *nombre = nombre_de(bm);
-        if (nombre) e->fusion = nombre;
+        // ISO 32000-1 §11.6.3: en una lista, vale el primer modo reconocido
+        // (Compatible equivale a Normal); si ninguno se reconoce, Normal.
+        const char *elegido = "Normal";
+        if (pdf_tipo(o) == PDF_ARRAY) {
+            for (int i = 0, n_bm = pdf_array_len(o); i < n_bm; i++) {
+                const char *nombre = nombre_de(resuelve(it, pdf_array_get(o, i)));
+                if (bm_reconocido(nombre)) {
+                    elegido = strcmp(nombre, "Compatible") == 0 ? "Normal" : nombre;
+                    break;
+                }
+            }
+        } else {
+            const char *nombre = nombre_de(o);
+            if (bm_reconocido(nombre))
+                elegido = strcmp(nombre, "Compatible") == 0 ? "Normal" : nombre;
+        }
+        e->fusion = elegido;
     }
     o = dget(it, eg, "Font");
     if (o && pdf_tipo(o) == PDF_ARRAY && pdf_array_len(o) >= 2) {
@@ -2309,7 +2461,24 @@ static void aplica_extgstate(Interprete *it, const PdfObj *eg) {
         }
         if (tam && pdf_tipo(tam) == PDF_NUM) e->tam_fuente = pdf_num(tam, 0);
     }
-    reconciliar_mascara(it);
+}
+
+// Color inicial de un espacio de color según ISO 32000-1 tabla 74.
+static Color color_inicial_espacio(const Espacio *esp) {
+    double init[16] = {0};
+    int nc = esp->componentes > 0 ? esp->componentes : 1;
+    if (nc > 16) nc = 16;
+    if (esp->es_tinta) {
+        for (int i = 0; i < nc; i++) init[i] = 1.0;
+    } else if (esp->tipo == ESP_CMYK) {
+        init[3] = 1.0;
+    } else if (esp->cs && esp->cs->tipo == CE_LAB) {
+        if (0.0 < esp->cs->rango[0]) init[1] = esp->cs->rango[0];
+        else if (0.0 > esp->cs->rango[1]) init[1] = esp->cs->rango[1];
+        if (0.0 < esp->cs->rango[2]) init[2] = esp->cs->rango[2];
+        else if (0.0 > esp->cs->rango[3]) init[2] = esp->cs->rango[3];
+    }
+    return color_de(esp, init, nc);
 }
 
 static void op_cs(Interprete *it, int trazo) {
@@ -2319,8 +2488,16 @@ static void op_cs(Interprete *it, int trazo) {
     }
     Espacio esp;
     analiza_espacio_valor(it, valor_op(it, 1), &esp, 0);
-    if (trazo) it->estado.esp_trazo = esp;
-    else it->estado.esp_relleno = esp;
+    if (trazo) {
+        it->estado.esp_trazo = esp;
+        if (!esp.patron) it->estado.trazo = color_inicial_espacio(&esp);
+    } else {
+        it->estado.esp_relleno = esp;
+        if (!esp.patron) {
+            it->estado.relleno = color_inicial_espacio(&esp);
+            it->estado.hay_patron_r = 0;
+        }
+    }
     it->n_pila--;
 }
 
@@ -2403,8 +2580,7 @@ static void oc_lista_pon(const PdfObj ***lista, int *n, int *cap, const PdfObj *
 }
 
 // Visibilidad de un OCG suelto: /OFF manda; con /BaseState OFF solo se ven los
-// de /ON. (Las políticas /P de un OCMD no se interpretan: cuenta la de por
-// defecto, AnyOn.)
+// de /ON.
 static int ocg_oculto(Interprete *it, const PdfObj *o) {
     if (!o) return 0;
     if (oc_en_lista(it->oc_ocultos, it->n_oc_ocultos, o)) return 1;
@@ -2412,19 +2588,83 @@ static int ocg_oculto(Interprete *it, const PdfObj *o) {
     return 0;
 }
 
-// Propiedades de marcado: un OCG o un OCMD (/OCGs).
+// Evalúa una política /P sobre los recuentos de OCGs visibles/ocultos (ISO 32000-1 §8.11.2.2).
+static int ocmd_politica_oculto(const char *p, int n_on, int n_off) {
+    if (n_on == 0 && n_off == 0) return 0;
+    int visible;
+    if (p && strcmp(p, "AllOn") == 0) visible = (n_off == 0);
+    else if (p && strcmp(p, "AnyOff") == 0) visible = (n_off > 0);
+    else if (p && strcmp(p, "AllOff") == 0) visible = (n_on == 0);
+    else visible = (n_on > 0);  // /AnyOn por defecto
+    return !visible;
+}
+
+// Evalúa una expresión /VE (ISO 32000-1 §8.11.2.2). Devuelve 1 visible,
+// 0 oculto o -1 si la entrada es desconocida y debe ignorarse.
+static int ve_visible(Interprete *it, const PdfObj *o, int prof) {
+    if (!o || prof > 32) return -1;
+    o = resuelve(it, o);
+    if (!o) return -1;
+    PdfTipo t = pdf_tipo(o);
+    if (t == PDF_DICT) return !ocg_oculto(it, o);
+    if (t != PDF_ARRAY) return -1;
+    int n = pdf_array_len(o);
+    if (n < 1) return -1;
+    const char *op = nombre_de(resuelve(it, pdf_array_get(o, 0)));
+    if (!op) return -1;
+    if (strcmp(op, "And") == 0) {
+        int visto = 0, res = 1;
+        for (int i = 1; i < n; i++) {
+            int v = ve_visible(it, pdf_array_get(o, i), prof + 1);
+            if (v < 0) continue;
+            visto = 1;
+            if (!v) res = 0;
+        }
+        return visto ? res : -1;
+    }
+    if (strcmp(op, "Or") == 0) {
+        int visto = 0, res = 0;
+        for (int i = 1; i < n; i++) {
+            int v = ve_visible(it, pdf_array_get(o, i), prof + 1);
+            if (v < 0) continue;
+            visto = 1;
+            if (v) res = 1;
+        }
+        return visto ? res : -1;
+    }
+    if (strcmp(op, "Not") == 0) {
+        if (n < 2) return -1;
+        int v = ve_visible(it, pdf_array_get(o, 1), prof + 1);
+        return v < 0 ? -1 : !v;
+    }
+    return -1;
+}
+
+// Propiedades de marcado: un OCG o un OCMD (/VE o /OCGs + /P).
 static int props_oculto(Interprete *it, const PdfObj *o) {
     if (!o) return 0;
+    const PdfObj *ve = dget(it, o, "VE");
+    if (ve && pdf_tipo(ve) == PDF_ARRAY) return ve_visible(it, ve, 0) == 0;
     const PdfObj *ocgs = dget(it, o, "OCGs");
     if (ocgs) {
+        const char *pol = nombre_de(dget(it, o, "P"));
+        int n_on = 0, n_off = 0;
         if (pdf_tipo(ocgs) == PDF_ARRAY) {
             int n = pdf_array_len(ocgs);
-            if (n <= 0) return 0;
-            for (int i = 0; i < n; i++)
-                if (!ocg_oculto(it, pdf_array_get(ocgs, i))) return 0;
-            return 1;
+            for (int i = 0; i < n; i++) {
+                const PdfObj *ocg = resuelve(it, pdf_array_get(ocgs, i));
+                if (!ocg || pdf_tipo(ocg) != PDF_DICT) continue;
+                if (ocg_oculto(it, ocg)) n_off++;
+                else n_on++;
+            }
+            return ocmd_politica_oculto(pol, n_on, n_off);
         }
-        return ocg_oculto(it, ocgs);
+        if (pdf_tipo(ocgs) == PDF_DICT) {
+            if (ocg_oculto(it, ocgs)) n_off = 1;
+            else n_on = 1;
+            return ocmd_politica_oculto(pol, n_on, n_off);
+        }
+        return 0;
     }
     return ocg_oculto(it, o);
 }
@@ -2442,23 +2682,31 @@ static const Valor *dict_valor(const Valor *d, const char *clave) {
     return NULL;
 }
 
-// OCMD escrito en línea en el flujo (<< /OCGs ... >> BDC).
+// OCMD escrito en línea en el flujo (<< /OCGs ... /P ... >> BDC).
 static int dict_oculto(Interprete *it, const Valor *d) {
     const Valor *ocgs = dict_valor(d, "OCGs");
     if (!ocgs) return 0;
-    if (ocgs->tipo == V_NOMBRE)
-        return props_oculto(it, recurso(it, "Properties", (const char *)ocgs->u.texto.p));
+    const Valor *pv = dict_valor(d, "P");
+    const char *pol = (pv && pv->tipo == V_NOMBRE) ? (const char *)pv->u.texto.p : NULL;
+    if (ocgs->tipo == V_NOMBRE) {
+        const PdfObj *o = recurso(it, "Properties", (const char *)ocgs->u.texto.p);
+        if (!o) return 0;
+        return pol ? ocmd_politica_oculto(pol, !ocg_oculto(it, o), ocg_oculto(it, o))
+                   : props_oculto(it, o);
+    }
     if (ocgs->tipo == V_ARRAY) {
         int n = ocgs->u.lista.n;
-        if (n <= 0) return 0;
+        int n_on = 0, n_off = 0;
         for (int i = 0; i < n; i++) {
             const Valor *v = &ocgs->u.lista.v[i];
             const PdfObj *o = v->tipo == V_NOMBRE
                                   ? recurso(it, "Properties", (const char *)v->u.texto.p)
                                   : NULL;
-            if (!o || !ocg_oculto(it, o)) return 0;
+            if (!o) continue;
+            if (ocg_oculto(it, o)) n_off++;
+            else n_on++;
         }
-        return 1;
+        return ocmd_politica_oculto(pol, n_on, n_off);
     }
     return 0;
 }
@@ -2555,12 +2803,165 @@ static void cierra_marco(Interprete *it) {
         it->n_recortes = it->estado.n_recortes;
         it->caja_clip = it->estado.caja_clip;
         arena_rebobina(&it->arena_clip, it->estado.marca_clip);
-        reconciliar_mascara(it);
     }
     if (cierra_grupo && it->disp->grupo_fin) it->disp->grupo_fin(it->ctx);
 }
 
 // ------------------------------------------------------------------ XObjects
+
+// Comprueba de forma conservadora si un Form XObject sin /Group es totalmente
+// autocontenido (no lee /Resources, fuente, texto, color, grosor, remate,
+// unión, inglete, guiones, opacidad ni /BM del llamador), de modo que pueda
+// cachearse como textura aislada sin afectar a sellos dependientes del estado.
+static int form_autocontenido(const uint8_t *datos, size_t n) {
+    enum {
+        F_CR = 1 << 0,
+        F_CT = 1 << 1,
+        F_W = 1 << 2,
+        F_J = 1 << 3,
+        F_LJ = 1 << 4,
+        F_ML = 1 << 5,
+        F_D = 1 << 6,
+        F_STROKE = F_CT | F_W | F_J | F_LJ | F_ML | F_D
+    };
+    uint8_t pila[16];
+    int sp = 0;
+    uint8_t flags = 0;
+    int hay_pintado = 0;
+    size_t i = 0;
+    while (i < n) {
+        while (i < n && ES_ESPACIO[datos[i]]) i++;
+        if (i >= n) break;
+        unsigned char c = datos[i];
+        if (c == '%') {
+            while (i < n && datos[i] != '\n' && datos[i] != '\r') i++;
+            continue;
+        }
+        if (c == '(') {
+            int niv = 1;
+            i++;
+            while (i < n && niv > 0) {
+                if (datos[i] == '\\') {
+                    i += 2;
+                    continue;
+                }
+                if (datos[i] == '(') niv++;
+                else if (datos[i] == ')') niv--;
+                i++;
+            }
+            if (niv != 0) return 0;
+            continue;
+        }
+        if (c == '<') {
+            if (i + 1 < n && datos[i + 1] == '<') {
+                int niv = 1;
+                i += 2;
+                while (i + 1 < n && niv > 0) {
+                    if (datos[i] == '<' && datos[i + 1] == '<') {
+                        niv++;
+                        i += 2;
+                    } else if (datos[i] == '>' && datos[i + 1] == '>') {
+                        niv--;
+                        i += 2;
+                    } else {
+                        i++;
+                    }
+                }
+                if (niv != 0) return 0;
+                continue;
+            }
+            i++;
+            while (i < n && datos[i] != '>') i++;
+            if (i >= n) return 0;
+            i++;
+            continue;
+        }
+        if (c == '/') {
+            i++;
+            while (i < n && !ES_SEP[datos[i]]) i++;
+            continue;
+        }
+        if (c == '[' || c == ']') {
+            i++;
+            continue;
+        }
+        if (es_delimitador(c)) return 0;
+        if ((c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.') {
+            while (i < n && !ES_SEP[datos[i]]) i++;
+            continue;
+        }
+        size_t ini = i;
+        while (i < n && !ES_SEP[datos[i]]) i++;
+        size_t len = i - ini;
+        const uint8_t *op = datos + ini;
+        if (len == 1) {
+            switch (op[0]) {
+            case 'q':
+                if (sp >= 16) return 0;
+                pila[sp++] = flags;
+                break;
+            case 'Q':
+                if (sp <= 0) return 0;
+                flags = pila[--sp];
+                break;
+            case 'g':
+            case 'k': flags |= F_CR; break;
+            case 'G':
+            case 'K': flags |= F_CT; break;
+            case 'w': flags |= F_W; break;
+            case 'J': flags |= F_J; break;
+            case 'j': flags |= F_LJ; break;
+            case 'M': flags |= F_ML; break;
+            case 'd': flags |= F_D; break;
+            case 'f':
+            case 'F':
+                if (!(flags & F_CR)) return 0;
+                hay_pintado = 1;
+                break;
+            case 'S':
+            case 's':
+                if ((flags & F_STROKE) != F_STROKE) return 0;
+                hay_pintado = 1;
+                break;
+            case 'B':
+            case 'b':
+                if (!(flags & F_CR) || (flags & F_STROKE) != F_STROKE) return 0;
+                hay_pintado = 1;
+                break;
+            case 'm': case 'l': case 'c': case 'v': case 'y': case 'h':
+            case 'n': case 'W': case 'i':
+                break;
+            default:
+                return 0;
+            }
+        } else if (len == 2) {
+            if (op[0] == 'r' && op[1] == 'g') flags |= F_CR;
+            else if (op[0] == 'R' && op[1] == 'G') flags |= F_CT;
+            else if (op[0] == 'f' && op[1] == '*') {
+                if (!(flags & F_CR)) return 0;
+                hay_pintado = 1;
+            } else if ((op[0] == 'B' || op[0] == 'b') && op[1] == '*') {
+                if (!(flags & F_CR) || (flags & F_STROKE) != F_STROKE) return 0;
+                hay_pintado = 1;
+            } else if ((op[0] == 'r' && op[1] == 'e') ||
+                       (op[0] == 'c' && op[1] == 'm') ||
+                       (op[0] == 'W' && op[1] == '*') ||
+                       (op[0] == 'r' && op[1] == 'i') ||
+                       (op[0] == 'B' && op[1] == 'X') ||
+                       (op[0] == 'E' && op[1] == 'X')) {
+                continue;
+            } else {
+                return 0;
+            }
+        } else if ((len == 4 && (memcmp(op, "true", 4) == 0 || memcmp(op, "null", 4) == 0)) ||
+                   (len == 5 && memcmp(op, "false", 5) == 0)) {
+            continue;
+        } else {
+            return 0;
+        }
+    }
+    return hay_pintado;
+}
 
 // Cierra el estado que dejó abierto un Form cuya ejecución se salta (grupo ya
 // compuesto por la caché del dispositivo).
@@ -2575,7 +2976,6 @@ static void form_saltado(Interprete *it, const uint8_t *datos, int datos_libres,
     it->n_recortes = it->estado.n_recortes;
     it->caja_clip = it->estado.caja_clip;
     arena_rebobina(&it->arena_clip, it->estado.marca_clip);
-    reconciliar_mascara(it);
     if (it->disp->grupo_fin) it->disp->grupo_fin(it->ctx);
 }
 
@@ -2605,10 +3005,13 @@ static void hacer_xobject(Interprete *it, const char *nombre) {
         }
     }
     if (!xo) return;
+    // ISO 32000-1 §8.11.3.3: contenido opcional /OC en el propio XObject.
+    const PdfObj *oc = dget(it, xo, "OC");
+    if (oc && props_oculto(it, oc)) return;
     const char *sub = nombre_de(dget(it, xo, "Subtype"));
     if (sub && !strcmp(sub, "Image")) {
         if (it->disp->imagen) {
-            int grupo = abre_grupo_fusion(it);
+            int grupo = abre_grupo_objeto(it, 1.0);
             ImagenPintada im;
             memset(&im, 0, sizeof im);
             im.objeto = xo;
@@ -2696,17 +3099,18 @@ static void hacer_xobject(Interprete *it, const char *nombre) {
         if (it->disp->recortar) it->disp->recortar(it->ctx, &ru, REGLA_NO_CERO);
     }
 
-    const PdfObj *rec = dget(it, xo, "Resources");
-    if (!rec) rec = it->marcos[it->n_marcos - 1].recursos;
+    const PdfObj *rec_propio = dget(it, xo, "Resources");
+    const PdfObj *rec = rec_propio ? rec_propio : it->marcos[it->n_marcos - 1].recursos;
 
     // ¿Merece la pena ofrecerlo a la caché del dispositivo? Se decide sin
-    // descomprimir: si ya está en la caché, su tamaño decodificado; si no, los
-    // bytes en bruto del flujo (el Form con /Group no usa esta heurística).
+    // descomprimir si el flujo es pequeño; para los grandes sin /Group se
+    // comprueba una sola vez que sea autocontenido (no herede estado ni /Resources).
     int grupo = 0;
     const PdfObj *g = dget(it, xo, "Group");
+    int8_t autocontenido = -1;
     int grande = 0;
     if (!g && hay_caja) {
-        if (cache_busca(&it->cache, xo, &datos, &n)) {
+        if (cache_busca_ext(&it->cache, xo, &datos, &n, &autocontenido)) {
             grande = n >= 256;
         } else {
             size_t raw_n = 0;
@@ -2722,22 +3126,14 @@ static void hacer_xobject(Interprete *it, const char *nombre) {
             Grupo gr;
             memset(&gr, 0, sizeof gr);
             const char *bm = nombre_de(dget(it, g, "BM"));
-            if (!it->mascara_actual) {
-                // Sin grupo de máscara exterior: el /BM y el /ca vigentes son
-                // los del grupo (el del Form si no hay estado que los fije).
-                gr.fusion = (it->estado.fusion && it->estado.fusion[0])
-                                ? it->estado.fusion
-                                : (bm ? bm : "Normal");
-                gr.alfa = it->estado.opacidad_r;
-            } else {
-                // reconciliar_mascara() ya abrió un grupo exterior con la
-                // máscara que lleva /BM y /ca: no se aplican otra vez aquí.
-                gr.fusion = "Normal";
-                gr.alfa = 1.0;
-            }
+            gr.fusion = (it->estado.fusion && it->estado.fusion[0])
+                            ? it->estado.fusion
+                            : (bm ? bm : "Normal");
+            gr.alfa = it->estado.opacidad_r;
+            gr.mascara = it->estado.smask;
+            gr.mascara_luminancia = it->estado.smask_lum;
             gr.aislado = bool_de(dget(it, g, "I"), 0);
             gr.knockout = bool_de(dget(it, g, "K"), 0);
-            gr.mascara = NULL;  // la máscara suave se entrega como grupo propio
             gr.caja = hay_caja ? rect_transforma(e->ctm, caja) : it->caja_clip;
             gr.objeto = xo;
             gr.bbox_local = caja;
@@ -2746,47 +3142,62 @@ static void hacer_xobject(Interprete *it, const char *nombre) {
             gr.recortado = form_recortado;
             it->disp->grupo_inicio(it->ctx, &gr);
             grupo = 1;
-            // ISO 32000 11.6.4.4: en un grupo de transparencia, /ca, /CA y /BM
-            // se aplican al componer el grupo entero, no se multiplican dentro.
+            // ISO 32000 11.6.4.4 / 11.6.5.3: en un grupo de transparencia,
+            // /ca, /CA, /BM y /SMask se aplican al componer el grupo entero.
             it->estado.opacidad_r = 1.0;
             it->estado.opacidad_t = 1.0;
             it->estado.fusion = "Normal";
+            it->estado.smask = NULL;
+            it->estado.smask_lum = 0;
             if (it->disp->saltando && it->disp->saltando(it->ctx)) {
                 form_saltado(it, NULL, 0, n_estado_base, n_pila_base);
                 return;
             }
         }
-    } else if (!g && hay_caja && !form_recortado && !it->mascara_actual && grande &&
+    } else if (!g && hay_caja && !form_recortado && !it->estado.smask && grande &&
                it->n_marcos == 1 && it->estado.opacidad_r >= 0.999 &&
                it->estado.opacidad_t >= 0.999 &&
                (!it->estado.fusion || strcmp(it->estado.fusion, "Normal") == 0) &&
                it->disp->grupo_inicio && it->disp->grupo_fin &&
-               !dget(it, rec, "ExtGState")) {
-        // Form puro (sin /Group) con estado neutro: se ofrece al dispositivo
-        // como grupo aislado cacheable si su área en píxeles cabe en 2048x2048.
-        // En zoom 4000 px se dibuja directo sin lienzo fuera de pantalla.
-        Rect caja_pag = rect_transforma(e->ctm, caja);
-        double esc_d = escala_disp_de(it);
-        double px_area = (caja_pag.x1 - caja_pag.x0) * (caja_pag.y1 - caja_pag.y0) * esc_d * esc_d;
-        if (px_area > 0.0 && px_area <= 4194304.0) {
-            Grupo gr;
-            memset(&gr, 0, sizeof gr);
-            gr.aislado = 1;
-            gr.objeto = xo;
-            gr.bbox_local = caja;
-            gr.hay_bbox_local = 1;
-            gr.ctm_local = e->ctm;
-            gr.caja = caja_pag;
-            gr.fusion = "Normal";
-            gr.alfa = 1.0;
-            it->disp->grupo_inicio(it->ctx, &gr);
-            grupo = 1;
-            it->estado.opacidad_r = 1.0;
-            it->estado.opacidad_t = 1.0;
-            it->estado.fusion = "Normal";
-            if (it->disp->saltando && it->disp->saltando(it->ctx)) {
-                form_saltado(it, NULL, 0, n_estado_base, n_pila_base);
-                return;
+               (!rec_propio || !dget(it, rec_propio, "ExtGState"))) {
+        // Form puro (sin /Group) con estado neutro: solo se ofrece a la caché
+        // si su contenido es autocontenido (nunca si hereda fuente/color/BM/etc.).
+        if (!datos) {
+            uint8_t *d = pdf_stream(xo, &n);
+            if (d) {
+                datos = d;
+                autocontenido = (int8_t)form_autocontenido(datos, n);
+                datos_libres = !cache_guarda_ext(&it->cache, xo, d, n, autocontenido);
+            }
+        } else if (autocontenido < 0) {
+            autocontenido = (int8_t)form_autocontenido(datos, n);
+            cache_fija_autocontenido(&it->cache, xo, autocontenido);
+        }
+        if (datos && n >= 256 && autocontenido == 1) {
+            Rect caja_pag = rect_transforma(e->ctm, caja);
+            double esc_d = escala_disp_de(it);
+            double px_area = (caja_pag.x1 - caja_pag.x0) * (caja_pag.y1 - caja_pag.y0) *
+                             esc_d * esc_d;
+            if (px_area > 0.0 && px_area <= 4194304.0) {
+                Grupo gr;
+                memset(&gr, 0, sizeof gr);
+                gr.aislado = 1;
+                gr.objeto = xo;
+                gr.bbox_local = caja;
+                gr.hay_bbox_local = 1;
+                gr.ctm_local = e->ctm;
+                gr.caja = caja_pag;
+                gr.fusion = "Normal";
+                gr.alfa = 1.0;
+                it->disp->grupo_inicio(it->ctx, &gr);
+                grupo = 1;
+                it->estado.opacidad_r = 1.0;
+                it->estado.opacidad_t = 1.0;
+                it->estado.fusion = "Normal";
+                if (it->disp->saltando && it->disp->saltando(it->ctx)) {
+                    form_saltado(it, datos, datos_libres, n_estado_base, n_pila_base);
+                    return;
+                }
             }
         }
     }
@@ -2817,7 +3228,6 @@ static void hacer_xobject(Interprete *it, const char *nombre) {
         it->n_recortes = it->estado.n_recortes;
         it->caja_clip = it->estado.caja_clip;
         arena_rebobina(&it->arena_clip, it->estado.marca_clip);
-        reconciliar_mascara(it);
         return;
     }
 
@@ -2917,7 +3327,7 @@ static int imagen_inline(Interprete *it, Lexico *l) {
     if (!strcmp(cs, "RGB") || !strcmp(cs, "DeviceRGB")) comp = 3;
     else if (!strcmp(cs, "CMYK") || !strcmp(cs, "DeviceCMYK")) comp = 4;
     if (it->oc_oculto == 0 && it->disp->imagen) {
-        int grupo = abre_grupo_fusion(it);
+        int grupo = abre_grupo_objeto(it, 1.0);
         ImagenPintada im;
         memset(&im, 0, sizeof im);
         im.datos = l->datos + ini;
@@ -2959,7 +3369,6 @@ static void op_Q(Interprete *it) {
         it->n_recortes = it->estado.n_recortes;
         it->caja_clip = it->estado.caja_clip;
         arena_rebobina(&it->arena_clip, it->estado.marca_clip);
-        reconciliar_mascara(it);
     }
 }
 
@@ -3099,9 +3508,13 @@ static void ejecuta(Interprete *it, const Token *t) {
 
     // ------------------------------------------------------------ texto
     case CLAVE2('B', 'T'):
+        it->en_texto = 1;
+        it->clip_texto.n = 0;
+        it->clip_texto.caja = rect_vacio();
         e->tm = e->tlm = matriz_identidad();
         break;
     case CLAVE2('E', 'T'):
+        texto_fin(it);
         break;
     case CLAVE2('T', 'f'):
         if (it->n_pila >= 2) {
@@ -3327,7 +3740,7 @@ static void ejecuta(Interprete *it, const Token *t) {
             if (v && v->tipo == V_NOMBRE && it->disp->sombreado && it->oc_oculto == 0) {
                 const PdfObj *s = recurso(it, "Shading", (const char *)v->u.texto.p);
                 if (s) {
-                    int grupo = abre_grupo_sombreado(it);
+                    int grupo = abre_grupo_objeto(it, e->opacidad_r);
                     Sombreado so;
                     so.objeto = s;
                     so.matriz = e->ctm;
@@ -3794,8 +4207,14 @@ static void bucle_rapido(Interprete *it, int idx_marco) {
                     memset(&esp, 0, sizeof esp);
                     esp.tipo = ESP_RGB;
                     esp.componentes = 3;
-                    if (trazo) e->esp_trazo = esp;
-                    else e->esp_relleno = esp;
+                    if (trazo) {
+                        e->esp_trazo = esp;
+                        e->trazo = (Color){0, 0, 0, 1};
+                    } else {
+                        e->esp_relleno = esp;
+                        e->relleno = (Color){0, 0, 0, 1};
+                        e->hay_patron_r = 0;
+                    }
                     it->operaciones += 2;
                     p = r;
                     continue;
@@ -4160,10 +4579,17 @@ static void bucle_rapido(Interprete *it, int idx_marco) {
                 if (nn == 2) traslada_texto(e, nums[0], nums[1]);
                 else hecho = 0;
             } else if (clave == CLAVE2('B', 'T')) {
-                if (nn == 0) e->tm = e->tlm = matriz_identidad();
-                else hecho = 0;
+                if (nn == 0) {
+                    it->en_texto = 1;
+                    it->clip_texto.n = 0;
+                    it->clip_texto.caja = rect_vacio();
+                    e->tm = e->tlm = matriz_identidad();
+                } else {
+                    hecho = 0;
+                }
             } else if (clave == CLAVE2('E', 'T')) {
                 if (nn != 0) hecho = 0;
+                else texto_fin(it);
             } else if (clave == CLAVE2('s', 'c')) {
                 if (nn == 3 && !e->esp_relleno.patron && !e->esp_relleno.cs &&
                     e->esp_relleno.tipo == ESP_RGB && e->esp_relleno.componentes == 3) {
@@ -5821,7 +6247,7 @@ static void reproduce(Interprete *it, const Bloque *b) {
                 break;
             }
             if (sig && (sig->op == CR_FILL || sig->op == CR_FILL_PAR) &&
-                it->camino.n == 0 && !e->hay_patron_r && !e->hay_w &&
+                it->camino.n == 0 && !e->hay_patron_r && !e->hay_w && !e->smask &&
                 (!e->fusion || strcmp(e->fusion, "Normal") == 0) &&
                 it->oc_oculto == 0 && it->disp->rellenar) {
                 if (!(ctm_id && camino_rect_identidad(it, c->v[0], c->v[1],
@@ -5885,7 +6311,7 @@ static void reproduce(Interprete *it, const Bloque *b) {
             clip_valido = 0;
             break;
         case CR_PUNTO_TRAZO:
-            if (it->camino.n == 0 && !e->hay_w && !e->esp_trazo.patron &&
+            if (it->camino.n == 0 && !e->hay_w && !e->esp_trazo.patron && !e->smask &&
                 (!e->fusion || strcmp(e->fusion, "Normal") == 0) &&
                 it->oc_oculto == 0 && it->disp->trazar) {
                 if (!clip_valido) {
@@ -5945,11 +6371,14 @@ static void reproduce(Interprete *it, const Bloque *b) {
             memset(&e->esp_relleno, 0, sizeof e->esp_relleno);
             e->esp_relleno.tipo = ESP_RGB;
             e->esp_relleno.componentes = 3;
+            e->relleno = (Color){0, 0, 0, 1};
+            e->hay_patron_r = 0;
             break;
         case CR_CS_T:
             memset(&e->esp_trazo, 0, sizeof e->esp_trazo);
             e->esp_trazo.tipo = ESP_RGB;
             e->esp_trazo.componentes = 3;
+            e->trazo = (Color){0, 0, 0, 1};
             break;
         case CR_GUION: {
             int nd = (int)c->n_v - 1;
@@ -6228,10 +6657,11 @@ static void inicia(Interprete *it, PdfDoc *doc, const Dispositivo *disp, void *c
 static void termina(Interprete *it) {
     it->cerrando = 1;
     while (it->n_marcos > 0) cierra_marco(it);
-    if (it->mascara_actual) {
-        if (it->disp->grupo_fin) it->disp->grupo_fin(it->ctx);
-        it->mascara_actual = NULL;
-    }
+    free(it->clip_texto_buf);
+    it->clip_texto_buf = NULL;
+    it->clip_texto_cap = 0;
+    it->clip_texto.seg = NULL;
+    it->clip_texto.cap = 0;
     free(it->nombres.tabla);
     it->nombres.tabla = NULL;
     suelta_fuentes_texto(it);

@@ -114,8 +114,8 @@ window.ARENA_INTERACTIVIDAD = {
   },
   {
    "id": "puntillista",
-   "nombre": "El Puntillista 4 + MuPDF 1.28.7",
-   "nota": "hecho a medida para la arena",
+   "nombre": "El Puntillista 5 (KriptaPDF 53b5cea)",
+   "nota": "derivado de KriptaPDF y kret-pdf-engine",
    "autor": "felipebasurto",
    "emoji": null
   },
@@ -787,20 +787,20 @@ window.ARENA_INTERACTIVIDAD = {
    "dibujo": {}
   },
   "puntillista": {
-   "inter": 0.6292,
+   "inter": 0.7179,
    "ms": {
-    "pasar": 3.8,
-    "abrir": 9.69,
-    "ampliar": 21.01,
-    "scroll": 7.68,
-    "salto": 11.73,
-    "zoom": 43.65,
-    "gigante": 16316.22
+    "pasar": 7.53,
+    "abrir": 8.91,
+    "ampliar": 42.23,
+    "scroll": 1.25,
+    "salto": 5.2,
+    "zoom": 6.77,
+    "gigante": 223.52
    },
    "p90": {
-    "pasar": 21.84,
-    "abrir": 57.02,
-    "ampliar": 132.87
+    "pasar": 20.83,
+    "abrir": 32.02,
+    "ampliar": 141.44
    },
    "malas": {
     "pasar": [
@@ -808,25 +808,25 @@ window.ARENA_INTERACTIVIDAD = {
      575
     ],
     "abrir": [
-     0,
+     1,
      57
     ],
     "ampliar": [
-     0,
+     2,
      60
     ]
    },
    "notas": {
-    "pasar": 0.7684,
-    "abrir": 0.6339,
-    "ampliar": 0.5567,
-    "scroll": 0.582,
-    "salto": 0.9531,
-    "zoom": 0.6954,
-    "gigante": 0.0
+    "pasar": 0.7812,
+    "abrir": 0.7411,
+    "ampliar": 0.3495,
+    "scroll": 1.0,
+    "salto": 1.0,
+    "zoom": 1.0,
+    "gigante": 1.0
    },
-   "abrir": 1.14,
-   "zoom1000": 11.73,
+   "abrir": 1.62,
+   "zoom1000": 5.2,
    "estados": {
     "scroll": "ok",
     "zoom": "ok",

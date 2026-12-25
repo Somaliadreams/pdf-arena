@@ -45,9 +45,9 @@ window.ARENA_PARIENTES = {
   ],
   "puntillista": [
    {
-    "de": "mupdf",
-    "tipo": "motor",
-    "que": "MuPDF abre el documento y dibuja lo que él no reconoce",
+    "de": "kriptapdf",
+    "tipo": "deriva",
+    "que": "su versión 53b5cea, con otra cobertura para los trazados densos",
     "prueba": "https://github.com/devruso-php-caca/pdf-arena/blob/main/medir/adaptadores/puntillista/README.md"
    }
   ],

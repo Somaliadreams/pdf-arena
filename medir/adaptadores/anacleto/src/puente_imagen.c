@@ -26,6 +26,7 @@
 
 #include "color.h"
 #include "jbig2.h"
+#include "jpx.h"
 #include "jit.h"
 #include "pdf.h"
 
@@ -569,6 +570,56 @@ static AEstado imagen_fuente_int(PdfDoc *d, const PdfObj *obj, FuenteImagen *f,
             for (int k = 1; k < f->n_filtros; k++) f->filtros[k - 1] = f->filtros[k];
             f->n_filtros--;
         }
+    }
+
+    if (f->n_filtros > 0 && f->filtros[0] == IM_FILTRO_JPX) {
+        uint8_t *dec = NULL;
+        int jw = 0, jh = 0, jcomp = 0;
+        AEstado je = jpx_decodificar(datos, n, &dec, &jw, &jh, &jcomp);
+        free(datos);
+        if (je != A_OK || !dec || jw <= 0 || jh <= 0 ||
+            (jcomp != 1 && jcomp != 3 && jcomp != 4)) {
+            free(dec);
+            if (f->color_liberar_fn) f->color_liberar_fn(f->color_ctx);
+            f->color_convertir_fn = NULL;
+            f->color_liberar_fn = NULL;
+            f->color_ctx = NULL;
+            return je != A_OK ? je : A_ERR_FORMATO;
+        }
+        datos = dec;
+        n = (size_t)jw * (size_t)jh * (size_t)jcomp;
+        f->bpc = 8;
+        f->ancho = jw;
+        f->alto = jh;
+        if (!f->mascara) {
+            int tiene_cs = pdf_dict_get(obj, "ColorSpace") != NULL;
+            if (!tiene_cs) {
+                f->componentes = jcomp;
+                f->espacio = espacio_por_componentes(jcomp);
+            } else if (f->indexed) {
+                if (jcomp != 1) {
+                    f->indexed = 0;
+                    f->paleta = NULL;
+                    f->n_paleta = 0;
+                    f->n_entradas = 0;
+                    if (f->color_liberar_fn) f->color_liberar_fn(f->color_ctx);
+                    f->color_convertir_fn = NULL;
+                    f->color_liberar_fn = NULL;
+                    f->color_ctx = NULL;
+                    f->componentes = jcomp;
+                    f->espacio = espacio_por_componentes(jcomp);
+                }
+            } else if (f->componentes != jcomp) {
+                if (f->color_liberar_fn) f->color_liberar_fn(f->color_ctx);
+                f->color_convertir_fn = NULL;
+                f->color_liberar_fn = NULL;
+                f->color_ctx = NULL;
+                f->componentes = jcomp;
+                f->espacio = espacio_por_componentes(jcomp);
+            }
+        }
+        for (int k = 1; k < f->n_filtros; k++) f->filtros[k - 1] = f->filtros[k];
+        f->n_filtros--;
     }
 
     f->datos = datos;

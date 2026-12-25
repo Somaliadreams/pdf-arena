@@ -138,6 +138,10 @@ typedef struct {
     Lienzo *lienzo_mascara;   // lienzo donde se pintó la /SMask, o NULL
     Pintor *pincel_mascara;   // pintor aparcado de ese lienzo
     int tiene_mascara;
+    int aislado;                  // 1 si el grupo es aislado (/I true)
+    int knockout;                 // 1 si el grupo es knockout (/K true)
+    Lienzo *fondo_ko;             // instantánea B_0 para knockout no aislado (/I false /K true)
+    int ko_w, ko_h;               // tamaño lógico de fondo_ko
     Rect area;                   // zona del lienzo de grupo en espacio de dispositivo
     Rect sucio;                  // zona pintada del lienzo de grupo, para limpiar solo eso
     Rect sucio_anterior;         // zona pintada del destino anterior
@@ -237,6 +241,7 @@ typedef struct {
 typedef struct {
     FuncionPdf *funcion;
     int ncomp;
+    int n_in;
 } EvalSombra;
 
 // Un sombreado preparado: la Sombra y todo lo que su definición referencia
@@ -248,8 +253,29 @@ typedef struct {
     FuncionPdf *funcion;
     int ncomp;
     int es_malla5;
+    int hay_fondo;
+    float fondo[3];
     Matriz matriz;
 } SombraGuardada;
+
+// Máscara alfa de 8 bits para recortes arbitrarios (W/W*) con conteo de
+// referencias para tolerar reentradas (patrones, SMask, Forms anidados).
+#define CLIP_TILE_MAX_PX 4194304       // 4M px por tesela (<= 16M px)
+#define CLIP_CACHE_MAX_SEG 65536       // tope de segmentos copiados para la caché
+typedef struct {
+    uint8_t *alfa;
+    int x0, y0, w, h;
+    Matriz m_dev;
+    int n_recortes;
+    size_t total_seg;
+    int *reglas;
+    size_t *counts;
+    Segmento *segs;
+    int vacio;
+    int cacheable;
+    int ultimo_acierto;
+    int refs;
+} ClipMascara;
 
 struct DispositivoAnacleto;
 
@@ -411,6 +437,10 @@ struct DispositivoAnacleto {
     Matriz sombra_cache_m;
     int sombra_cache_w, sombra_cache_h;
     uint8_t *sombra_cache_datos;
+    // Caché refcounted de la última máscara de recorte arbitrario (W/W*).
+    ClipMascara *clip_mask;
+    // Sobrescritura de /K para el siguiente grupo_inicio() (gancho de contenido.c).
+    int sig_knockout;
     AEstado ultimo_error;    // primer fallo de dibujo no fatal (la vtable no devuelve estado)
 };
 
@@ -756,7 +786,8 @@ static int matriz_inversa_d(Matriz m, Matriz *inv) {
 }
 
 static uint64_t firma_textura(const DispositivoAnacleto *d, const Estado *e,
-                              const Grupo *grupo, Rect zona, Rect area, int sin_rotar) {
+                              const Grupo *grupo, int knockout, Rect zona, Rect area,
+                              int sin_rotar) {
     uint64_t h = UINT64_C(1469598103934665603);
     if (!grupo->objeto) h = clave_mezcla(h, (uint64_t)d->profundidad_mascara);
     h = clave_mezcla(h, (uint64_t)(uintptr_t)grupo->objeto);
@@ -772,7 +803,7 @@ static uint64_t firma_textura(const DispositivoAnacleto *d, const Estado *e,
     h = clave_mezcla(h, (uint64_t)(grupo->mascara != NULL));
     h = clave_mezcla(h, (uint64_t)(grupo->mascara_luminancia != 0));
     h = clave_mezcla(h, (uint64_t)(grupo->aislado != 0));
-    h = clave_mezcla(h, (uint64_t)(grupo->knockout != 0));
+    h = clave_mezcla(h, (uint64_t)(knockout != 0));
     double ancho = zona.x1 - zona.x0, alto = zona.y1 - zona.y0;
     if (!sin_rotar && ancho > 0 && alto > 0 && rect_finito(zona)) {
         // Forma del BBox y recorte relativo: invariantes de escala y posición.
@@ -1481,9 +1512,381 @@ static void circ_acumular_tramo(float *acc_row, int w, float x0, float x1,
 }
 
 static int clip_todo_rect_alineado(const Clip *clip, Matriz m);
+static int subcamino_es_rect_alineado(const Segmento *seg, size_t n, Matriz m,
+                                      Rect *out);
 static int rellenar_rect_alineado_u8(DispositivoAnacleto *d, Estado *e,
                                      const RutaContenido *r, Color c, Rect area,
                                      const Clip *clip);
+
+// ------------------------------------------------------------------ máscara de recorte y knockout
+
+static void clip_mascara_unref(ClipMascara *cm) {
+    if (!cm) return;
+    if (--cm->refs > 0) return;
+    free(cm->alfa);
+    free(cm->reglas);
+    free(cm->counts);
+    free(cm->segs);
+    free(cm);
+}
+
+static int matriz_exacta_igual(Matriz a, Matriz b) {
+    return bits_double(a.a) == bits_double(b.a) &&
+           bits_double(a.b) == bits_double(b.b) &&
+           bits_double(a.c) == bits_double(b.c) &&
+           bits_double(a.d) == bits_double(b.d) &&
+           bits_double(a.e) == bits_double(b.e) &&
+           bits_double(a.f) == bits_double(b.f);
+}
+
+static int clip_mascara_coincide(const ClipMascara *cm, const Clip *clip, Matriz m_dev) {
+    if (!cm || !cm->cacheable || !clip || !clip->recortes) return 0;
+    if (cm->n_recortes != (int)clip->n) return 0;
+    if (!matriz_exacta_igual(cm->m_dev, m_dev)) return 0;
+    size_t off = 0;
+    for (size_t i = 0; i < clip->n; i++) {
+        int reg = clip->recortes[i].regla ? 1 : 0;
+        const RutaContenido *r = clip->recortes[i].ruta;
+        size_t rn = r ? r->n : 0;
+        if (cm->reglas[i] != reg || cm->counts[i] != rn) return 0;
+        if (rn > 0) {
+            if (!r->seg || off + rn > cm->total_seg) return 0;
+            if (memcmp(cm->segs + off, r->seg, rn * sizeof(Segmento)) != 0) return 0;
+            off += rn;
+        }
+    }
+    return off == cm->total_seg;
+}
+
+static ClipMascara *clip_mascara_construir(DispositivoAnacleto *d, const Clip *clip,
+                                           Matriz m_dev, int mx0, int my0, int mw, int mh,
+                                           int guardar_cache, int ultimo_acierto) {
+    if (!clip || !clip->recortes || mw <= 0 || mh <= 0) return NULL;
+    if ((int64_t)mw * (int64_t)mh > CLIP_TILE_MAX_PX) return NULL;
+    size_t total_seg = 0;
+    int vacio = 0;
+    int n_no_rect = 0;
+    for (size_t i = 0; i < clip->n; i++) {
+        const RutaContenido *cr = clip->recortes[i].ruta;
+        if (!cr) continue;
+        if (cr->n == 0 || !cr->seg) {
+            vacio = 1;
+            break;
+        }
+        if (total_seg > SIZE_MAX - cr->n) return NULL;
+        total_seg += cr->n;
+        if (!subcamino_es_rect_alineado(cr->seg, cr->n, m_dev, NULL)) n_no_rect++;
+    }
+    int cacheable = guardar_cache && clip->n <= (size_t)INT_MAX &&
+                    total_seg <= CLIP_CACHE_MAX_SEG &&
+                    (int64_t)mw * (int64_t)mh <= CLIP_TILE_MAX_PX;
+    ClipMascara *cm = a_calloc(1, sizeof *cm);
+    if (!cm) return NULL;
+    cm->x0 = mx0;
+    cm->y0 = my0;
+    cm->w = mw;
+    cm->h = mh;
+    cm->m_dev = m_dev;
+    cm->n_recortes = (int)clip->n;
+    cm->total_seg = total_seg;
+    cm->vacio = vacio;
+    cm->cacheable = cacheable;
+    cm->ultimo_acierto = ultimo_acierto;
+    cm->refs = 1;
+    if (cacheable) {
+        cm->reglas = a_malloc(clip->n * sizeof *cm->reglas);
+        cm->counts = a_malloc(clip->n * sizeof *cm->counts);
+        cm->segs = total_seg ? a_malloc(total_seg * sizeof *cm->segs) : NULL;
+        if (!cm->reglas || !cm->counts || (total_seg && !cm->segs)) {
+            cacheable = 0;
+            cm->cacheable = 0;
+            free(cm->reglas);
+            free(cm->counts);
+            free(cm->segs);
+            cm->reglas = NULL;
+            cm->counts = NULL;
+            cm->segs = NULL;
+        } else {
+            size_t off = 0;
+            for (size_t i = 0; i < clip->n; i++) {
+                const RutaContenido *cr = clip->recortes[i].ruta;
+                size_t rn = cr ? cr->n : 0;
+                cm->reglas[i] = clip->recortes[i].regla ? 1 : 0;
+                cm->counts[i] = rn;
+                if (rn > 0 && cr->seg) {
+                    memcpy(cm->segs + off, cr->seg, rn * sizeof(Segmento));
+                    off += rn;
+                }
+            }
+            cm->total_seg = off;
+        }
+    }
+    if (!vacio) {
+        size_t nbytes = (size_t)mw * (size_t)mh;
+        uint8_t *alfa = a_malloc(nbytes);
+        Lienzo *ml = lienzo_nuevo(mw, mh);
+        Pintor *mp = ml ? pintor_nuevo(ml) : NULL;
+        if (!alfa || !ml || !mp) {
+            free(alfa);
+            pintor_libre(mp);
+            lienzo_libre(ml);
+            clip_mascara_unref(cm);
+            return NULL;
+        }
+        Matriz m_clip = matriz_mul(m_dev, traslacion(-(double)mx0, -(double)my0));
+        // Primer pase: recortes rectangulares alineados en O(1).
+        for (size_t i = 0; i < clip->n; i++) {
+            const RutaContenido *cr = clip->recortes[i].ruta;
+            Rect rc;
+            if (cr && subcamino_es_rect_alineado(cr->seg, cr->n, m_dev, &rc))
+                pintor_clip_rect(mp, rect_trasladar(rc, -(double)mx0, -(double)my0));
+        }
+        int ok = 1;
+        int idx_nr = 0;
+        for (size_t i = 0; i < clip->n && ok; i++) {
+            const RutaContenido *cr = clip->recortes[i].ruta;
+            if (!cr || subcamino_es_rect_alineado(cr->seg, cr->n, m_dev, NULL)) continue;
+            Ruta *rr = ruta_raster_de(cr);
+            if (!rr) {
+                ok = 0;
+                break;
+            }
+            ReglaRelleno reg = clip->recortes[i].regla ? REGLA_PAR_IMPAR : REGLA_NO_NULA;
+            pintor_matriz(mp, m_clip);
+            if (idx_nr + 1 < n_no_rect) {
+                if (!pintor_clip_ruta(mp, rr, reg)) ok = 0;
+            } else {
+                pintor_color_relleno(mp, (Color){1, 1, 1, 1});
+                pintor_rellenar(mp, rr, reg);
+            }
+            ruta_libre(rr);
+            idx_nr++;
+        }
+        if (ok && n_no_rect == 0) {
+            pintor_matriz(mp, matriz_identidad());
+            pintor_color_relleno(mp, (Color){1, 1, 1, 1});
+            Ruta *cuadro = ruta_nueva();
+            if (cuadro) {
+                ruta_rect(cuadro, 0, 0, (double)mw, (double)mh);
+                pintor_rellenar(mp, cuadro, REGLA_NO_NULA);
+                ruta_libre(cuadro);
+            } else {
+                ok = 0;
+            }
+        }
+        if (!ok) {
+            free(alfa);
+            pintor_libre(mp);
+            lienzo_libre(ml);
+            clip_mascara_unref(cm);
+            return NULL;
+        }
+        const uint8_t *md = lienzo_datos_const(ml);
+        int mpaso = lienzo_paso(ml);
+        for (int yy = 0; yy < mh; yy++) {
+            const uint8_t *fila = md + (size_t)yy * (size_t)mpaso;
+            uint8_t *dst = alfa + (size_t)yy * (size_t)mw;
+            for (int xx = 0; xx < mw; xx++) dst[xx] = fila[xx * 4 + 3];
+        }
+        pintor_libre(mp);
+        lienzo_libre(ml);
+        cm->alfa = alfa;
+    }
+    if (cacheable) {
+        clip_mascara_unref(d->clip_mask);
+        d->clip_mask = cm;
+        cm->refs++;
+    }
+    return cm;
+}
+
+static ClipMascara *clip_mascara_obtener(DispositivoAnacleto *d, const Estado *e,
+                                         const Clip *clip, Rect dst_area,
+                                         int *out_vacio) {
+    *out_vacio = 0;
+    if (!d || !d->destino || !clip || !clip->recortes) return NULL;
+    int lw = lienzo_ancho(d->destino), lh = lienzo_alto(d->destino);
+    int tx0 = (int)floor(dst_area.x0), ty0 = (int)floor(dst_area.y0);
+    int tx1 = (int)ceil(dst_area.x1), ty1 = (int)ceil(dst_area.y1);
+    if (tx0 < 0) tx0 = 0;
+    if (ty0 < 0) ty0 = 0;
+    if (tx1 > lw) tx1 = lw;
+    if (ty1 > lh) ty1 = lh;
+    if (tx0 >= tx1 || ty0 >= ty1) {
+        *out_vacio = 1;
+        return NULL;
+    }
+    Matriz m_dev = matriz_lienzo(d, e);
+    int expandir = 0;
+    if (clip_mascara_coincide(d->clip_mask, clip, m_dev)) {
+        ClipMascara *cm = d->clip_mask;
+        if (cm->vacio) {
+            *out_vacio = 1;
+            return NULL;
+        }
+        if (tx0 >= cm->x0 && ty0 >= cm->y0 &&
+            tx1 <= cm->x0 + cm->w && ty1 <= cm->y0 + cm->h) {
+            cm->ultimo_acierto = 1;
+            cm->refs++;
+            return cm;
+        }
+        // Segundo uso del mismo recorte fuera de la caja previa: expandir a
+        // la caja completa visible del recorte si cabe en CLIP_TILE_MAX_PX.
+        expandir = 1;
+    }
+    int mx0 = tx0, my0 = ty0, mw = tx1 - tx0, mh = ty1 - ty0;
+    if (expandir) {
+        Rect cr = rect_pixeles(rect_interseca(
+            rect_trasladar(recorte_operacion(d, (Estado *)e, clip), -d->origen.x, -d->origen.y),
+            rect_lienzo(d->destino)));
+        if (!rect_vacio_p(cr)) {
+            int cx0 = (int)floor(cr.x0), cy0 = (int)floor(cr.y0);
+            int cx1 = (int)ceil(cr.x1), cy1 = (int)ceil(cr.y1);
+            if (cx0 < 0) cx0 = 0;
+            if (cy0 < 0) cy0 = 0;
+            if (cx1 > lw) cx1 = lw;
+            if (cy1 > lh) cy1 = lh;
+            if (cx0 < cx1 && cy0 < cy1 &&
+                (int64_t)(cx1 - cx0) * (int64_t)(cy1 - cy0) <= CLIP_TILE_MAX_PX) {
+                mx0 = cx0;
+                my0 = cy0;
+                mw = cx1 - cx0;
+                mh = cy1 - cy0;
+            }
+        }
+    }
+    ClipMascara *cm = clip_mascara_construir(d, clip, m_dev, mx0, my0, mw, mh, 1, expandir);
+    if (cm && cm->vacio) {
+        *out_vacio = 1;
+        clip_mascara_unref(cm);
+        return NULL;
+    }
+    return cm;
+}
+
+static int ko_activo(const DispositivoAnacleto *d) {
+    return d && d->n_grupos > 0 && d->grupos[d->n_grupos - 1].knockout &&
+           d->grupos[d->n_grupos - 1].lienzo == d->destino &&
+           d->destino && lienzo_formato(d->destino) == LIENZO_U8;
+}
+
+typedef void (*OpDibujoFn)(DispositivoAnacleto *d, void *ctx);
+
+static void operar_con_mascara_o_ko(DispositivoAnacleto *d, Estado *e,
+                                    const Clip *clip, Rect area,
+                                    int usar_clip_mask, int usar_ko,
+                                    float elem_op, OpDibujoFn fn, void *ctx) {
+    if (!d || !d->destino || rect_vacio_p(area)) return;
+    if (lienzo_formato(d->destino) != LIENZO_U8) {
+        fn(d, ctx);
+        return;
+    }
+    Rect dst_area = rect_pixeles(rect_interseca(
+        rect_trasladar(area, -d->origen.x, -d->origen.y), rect_lienzo(d->destino)));
+    if (rect_vacio_p(dst_area)) return;
+    int lw = lienzo_ancho(d->destino), lh = lienzo_alto(d->destino);
+    int ax0 = (int)floor(dst_area.x0), ay0 = (int)floor(dst_area.y0);
+    int ax1 = (int)ceil(dst_area.x1), ay1 = (int)ceil(dst_area.y1);
+    if (ax0 < 0) ax0 = 0;
+    if (ay0 < 0) ay0 = 0;
+    if (ax1 > lw) ax1 = lw;
+    if (ay1 > lh) ay1 = lh;
+    if (ax0 >= ax1 || ay0 >= ay1) return;
+
+    int tw_max = ax1 - ax0;
+    if (tw_max > CLIP_TILE_MAX_PX) tw_max = CLIP_TILE_MAX_PX;
+    int th_max = (int)(CLIP_TILE_MAX_PX / (int64_t)tw_max);
+    if (th_max < 1) th_max = 1;
+
+    Lienzo *dest_ant = d->destino;
+    Punto orig_ant = d->origen;
+    Rect sucio_ant = d->sucio;
+    Pintor *pincel_ant = d->pincel;
+    Lienzo *pl_ant = d->pincel_lienzo;
+    Rect clip_ant = e->clip;
+    Lienzo *fondo_ko = (usar_ko && d->n_grupos > 0 &&
+                        !d->grupos[d->n_grupos - 1].aislado)
+                           ? d->grupos[d->n_grupos - 1].fondo_ko
+                           : NULL;
+    LienzoTrans dst_t, b0_t;
+    if (!lienzo_trans_de(dest_ant, &dst_t)) return;
+    const LienzoTrans *b0_ptr = (fondo_ko && lienzo_trans_de(fondo_ko, &b0_t)) ? &b0_t : NULL;
+
+    int toco = 0;
+    for (int ty = ay0; ty < ay1; ty += th_max) {
+        int th = ay1 - ty < th_max ? ay1 - ty : th_max;
+        for (int tx = ax0; tx < ax1; tx += tw_max) {
+            int tw = ax1 - tx < tw_max ? ax1 - tx : tw_max;
+            Rect tile = {(double)tx, (double)ty, (double)(tx + tw), (double)(ty + th)};
+            ClipMascara *cm = NULL;
+            if (usar_clip_mask) {
+                int vacio = 0;
+                cm = clip_mascara_obtener(d, e, clip, tile, &vacio);
+                if (vacio) continue;
+                if (!cm) continue;
+            }
+            Pintor *pincel_tmp = NULL;
+            Lienzo *tmp = lienzo_tomar(d, tw, th, &pincel_tmp);
+            if (!tmp) {
+                clip_mascara_unref(cm);
+                continue;
+            }
+            Punto orig_tmp = {orig_ant.x + (double)tx, orig_ant.y + (double)ty};
+            d->destino = tmp;
+            d->origen = orig_tmp;
+            d->sucio = rect_vacio();
+            d->pincel = pincel_tmp;
+            d->pincel_lienzo = pincel_tmp ? tmp : NULL;
+            estado_actual(d)->clip = rect_trasladar((Rect){0, 0, (double)tw, (double)th},
+                                                    orig_tmp.x, orig_tmp.y);
+            fn(d, ctx);
+            circ_flush(d);
+            Rect sucio_tmp = d->sucio;
+            if (d->pincel_lienzo == tmp) pincel_tmp = d->pincel;
+            else if (d->pincel) pintor_libre(d->pincel);
+            d->destino = dest_ant;
+            d->origen = orig_ant;
+            d->sucio = sucio_ant;
+            d->pincel = pincel_ant;
+            d->pincel_lienzo = pl_ant;
+            estado_actual(d)->clip = clip_ant;
+
+            LienzoTrans src_t;
+            if (lienzo_trans_de(tmp, &src_t)) {
+                src_t.ancho = tw;
+                src_t.alto = th;
+                MascaraSuave ms = {0, 0, 0, NULL};
+                const MascaraSuave *ms_ptr = NULL;
+                if (cm && cm->alfa) {
+                    ms.ancho = tw;
+                    ms.alto = th;
+                    ms.zancada = (ptrdiff_t)cm->w;
+                    ms.datos = cm->alfa + (ptrdiff_t)(ty - cm->y0) * (ptrdiff_t)cm->w +
+                               (ptrdiff_t)(tx - cm->x0);
+                    ms_ptr = &ms;
+                }
+                if (usar_ko) {
+                    trans_knockout_mezcla(&dst_t, b0_ptr, &src_t, NULL, tx, ty,
+                                          TRANS_NORMAL, elem_op, ms_ptr);
+                    toco = 1;
+                } else if (!rect_vacio_p(sucio_tmp)) {
+                    EntrePaso paso;
+                    memset(&paso, 0, sizeof paso);
+                    paso.lienzo = src_t;
+                    paso.modo = TRANS_NORMAL;
+                    paso.alfa = 1.0f;
+                    paso.mascara = ms_ptr;
+                    paso.aislado = 1;
+                    trans_componer(&dst_t, &paso, tx, ty);
+                    toco = 1;
+                }
+            }
+            clip_mascara_unref(cm);
+            lienzo_devolver(d, tmp, sucio_tmp, pincel_tmp);
+        }
+    }
+    if (toco) marcar_sucio(d, area);
+}
 
 static void guion_flush(DispositivoAnacleto *d) {
     if (!d || !d->guion_activo) return;
@@ -1919,13 +2322,29 @@ static inline int es_camino_agujas(const RutaContenido *r) {
            (r->seg[3].tipo == SEG_MOVER || r->seg[3].tipo == SEG_CERRAR);
 }
 
+typedef struct {
+    const RutaContenido *r;
+    int regla;
+    Color color;
+    double opacidad;
+} OpRellenarCtx;
+
+static void rellenar(void *base, const RutaContenido *r, int regla, Color color,
+                     double opacidad, const Clip *clip);
+
+static void op_rellenar_cb(DispositivoAnacleto *d, void *ctx) {
+    const OpRellenarCtx *o = (const OpRellenarCtx *)ctx;
+    rellenar(d, o->r, o->regla, o->color, o->opacidad, NULL);
+}
+
 static void rellenar(void *base, const RutaContenido *r, int regla, Color color,
                      double opacidad, const Clip *clip) {
     DispositivoAnacleto *d = (DispositivoAnacleto *)base;
     if (d->saltar) return;  // contenido de una textura ya dibujada
     Estado *e = estado_actual(d);
     if (!d->destino || !r) return;
-    if (r->n == 5 && !d->circ_activo && !d->guion_activo && !d->punto_activo &&
+    int en_ko = ko_activo(d);
+    if (r->n == 5 && !en_ko && !d->circ_activo && !d->guion_activo && !d->punto_activo &&
         !d->ult_circ_valido &&
         d->origen.x == 0.0 && d->origen.y == 0.0 &&
         lienzo_formato(d->destino) == LIENZO_U8 &&
@@ -2006,7 +2425,7 @@ static void rellenar(void *base, const RutaContenido *r, int regla, Color color,
     Color c = color_con_alfa(color, opacidad);
     // Ruta rápida incremental para recortes circulares seguidos de rellenos
     // opacos que cubren el recorte activo.
-    if (c.a >= 0.999f && clip && clip->n > 0 && d->ult_circ_valido &&
+    if (!en_ko && c.a >= 0.999f && clip && clip->n > 0 && d->ult_circ_valido &&
         lienzo_formato(d->destino) == LIENZO_U8 && d->origen.x == 0 && d->origen.y == 0) {
         int lw = lienzo_ancho(d->destino), lh = lienzo_alto(d->destino);
         Rect rbox = caja_transformada(r->caja, e->ctm);
@@ -2225,6 +2644,18 @@ static void rellenar(void *base, const RutaContenido *r, int regla, Color color,
     // si ninguno de los dos está activo.
     if (d->circ_activo || d->guion_activo || d->punto_activo) circ_flush(d);
     d->ult_circ_valido = 0;
+    int clip_rect = clip_todo_rect_alineado(clip, e->ctm);
+    if (!clip_rect || en_ko) {
+        float elem_op = c.a < 0.0f ? 0.0f : (c.a > 1.0f ? 1.0f : c.a);
+        OpRellenarCtx o = {
+            r, regla,
+            en_ko ? (Color){color.r, color.g, color.b, 1.0f} : color,
+            en_ko ? 1.0 : opacidad,
+        };
+        operar_con_mascara_o_ko(d, e, clip, area, !clip_rect, en_ko, elem_op,
+                                op_rellenar_cb, &o);
+        return;
+    }
     if (rellenar_pequeno(d, e, r, regla, c, area)) return;
     if (rellenar_rect_alineado_u8(d, e, r, c, area, clip)) return;
     Ruta *ruta = ruta_raster_de(r);
@@ -2488,24 +2919,12 @@ static void trazo_mezclar_banda(void *ctx, int i, int n) {
     }
 }
 
-static int recorte_es_rect_simple(const RutaContenido *r);
-
-// Atajo para trazos finísimos de caminos rectilíneos alineados con los ejes:
-// acumula su cobertura a mano en vez de construir la Ruta del rasterizador.
-// Devuelve 1 si lo pintó (o si no había nada que pintar) y 0 para caer a la
-// ruta general. Cualquier curva u oblicua vuelve atrás sin tocar el destino.
 static int trazar_delgado_recto(DispositivoAnacleto *d, Estado *e,
                                const RutaContenido *r, Color c, double grosor,
                                Rect area, const Clip *clip) {
     if (!d->destino || lienzo_formato(d->destino) != LIENZO_U8) return 0;
     if (r->n < 64) return 0;
-    if (clip && clip->recortes) {
-        for (size_t i = 0; i < clip->n; i++) {
-            if (clip->recortes[i].ruta &&
-                !recorte_es_rect_simple(clip->recortes[i].ruta))
-                return 0;
-        }
-    }
+    if (!clip_todo_rect_alineado(clip, e->ctm)) return 0;
     double w_px = grosor * matriz_escala(e->ctm);
     if (!(w_px > 0.0) || w_px > 0.5) return 0;
     Matriz ml = matriz_lienzo(d, e);
@@ -2720,7 +3139,6 @@ static int trazar_guion_micro(DispositivoAnacleto *d, Estado *e, const RutaConte
             float *na = a_calloc(need, sizeof(float));
             if (!na) return 0;
             free(d->guion_acc);
-    free(d->punto_mask);
             d->guion_acc = na;
             d->guion_acc_cap = need;
         }
@@ -2905,6 +3323,28 @@ static int trazar_guion_micro(DispositivoAnacleto *d, Estado *e, const RutaConte
     return 1;
 }
 
+typedef struct {
+    const RutaContenido *r;
+    Color color;
+    double opacidad;
+    double grosor;
+    int extremo, union_;
+    double inglete;
+    const double *guion;
+    int n_guion;
+    double fase;
+} OpTrazarCtx;
+
+static void trazar(void *base, const RutaContenido *r, Color color, double opacidad,
+                   double grosor, int extremo, int union_, double inglete,
+                   const double *guion, int n_guion, double fase, const Clip *clip);
+
+static void op_trazar_cb(DispositivoAnacleto *d, void *ctx) {
+    const OpTrazarCtx *o = (const OpTrazarCtx *)ctx;
+    trazar(d, o->r, o->color, o->opacidad, o->grosor, o->extremo, o->union_,
+           o->inglete, o->guion, o->n_guion, o->fase, NULL);
+}
+
 static void trazar(void *base, const RutaContenido *r, Color color, double opacidad,
                    double grosor, int extremo, int union_, double inglete,
                    const double *guion, int n_guion, double fase, const Clip *clip) {
@@ -2912,7 +3352,8 @@ static void trazar(void *base, const RutaContenido *r, Color color, double opaci
     if (d->saltar) return;  // contenido de una textura ya dibujada
     Estado *e = estado_actual(d);
     if (!d->destino || !r) return;
-    if (r->n == 2 && r->seg[0].tipo == SEG_MOVER && r->seg[1].tipo == SEG_LINEA &&
+    int en_ko = ko_activo(d);
+    if (!en_ko && r->n == 2 && r->seg[0].tipo == SEG_MOVER && r->seg[1].tipo == SEG_LINEA &&
         r->seg[0].p0.x == r->seg[1].p0.x && r->seg[0].p0.y == r->seg[1].p0.y) {
         if (extremo != EXTREMO_REDONDO) return;  // ISO 32000-1 §8.4.3.3
         if (n_guion == 0 && opacidad * color.a >= 0.999 &&
@@ -3028,13 +3469,30 @@ static void trazar(void *base, const RutaContenido *r, Color color, double opaci
 trazo_normal:
     if (d->circ_activo || d->punto_activo) circ_flush(d);
     d->ult_circ_valido = 0;
-    double margen = grosor * matriz_escala(e->ctm) * 0.5 + 1;
+    double lim_ing = (union_ == UNION_MITER && isfinite(inglete) && inglete > 1.0)
+                         ? fmin(inglete, 1000.0)
+                         : 1.0;
+    double margen = grosor * matriz_escala(e->ctm) * 0.5 * lim_ing + 2.0;
     Rect caja = caja_transformada(r->caja, e->ctm);
     if (rect_vacio_p(caja)) return;
     caja = (Rect){caja.x0 - margen, caja.y0 - margen, caja.x1 + margen, caja.y1 + margen};
     Rect area = rect_interseca(caja, recorte_operacion(d, e, clip));
     if (rect_vacio_p(area)) return;
     Color c = color_con_alfa(color, opacidad);
+    int clip_rect = clip_todo_rect_alineado(clip, e->ctm);
+    if (!clip_rect || en_ko) {
+        guion_flush(d);
+        float elem_op = c.a < 0.0f ? 0.0f : (c.a > 1.0f ? 1.0f : c.a);
+        OpTrazarCtx o = {
+            r,
+            en_ko ? (Color){color.r, color.g, color.b, 1.0f} : color,
+            en_ko ? 1.0 : opacidad,
+            grosor, extremo, union_, inglete, guion, n_guion, fase,
+        };
+        operar_con_mascara_o_ko(d, e, clip, area, !clip_rect, en_ko, elem_op,
+                                op_trazar_cb, &o);
+        return;
+    }
     double t0 = perfil_ahora();
     if (trazar_guion_micro(d, e, r, c, grosor, extremo, guion, n_guion, area, clip)) {
         PERFIL(PERFIL_RASTERIZAR, perfil_ns_desde(t0));
@@ -3386,6 +3844,31 @@ static void glifo_tinta(DispositivoAnacleto *d, Fuente *f, int unicode, Rect caj
     glifo_tinta_directo(d, cobertura, dev, recorte, c);
 }
 
+typedef struct {
+    const RutaGlifo *g;
+    Matriz gm;
+    Rect recorte;
+    Color c_relleno, c_trazo;
+    int rellena, traza;
+} OpGlifoCtx;
+
+static void op_glifo_cb(DispositivoAnacleto *d, void *ctx) {
+    const OpGlifoCtx *o = (const OpGlifoCtx *)ctx;
+    glifo_pintar(d, o->g, o->gm, o->recorte, o->c_relleno, o->c_trazo,
+                 o->rellena, o->traza, estado_actual(d));
+}
+
+typedef struct {
+    double cobertura;
+    Rect dev, recorte;
+    Color c;
+} OpGlifoTintaCtx;
+
+static void op_glifo_tinta_cb(DispositivoAnacleto *d, void *ctx) {
+    const OpGlifoTintaCtx *o = (const OpGlifoTintaCtx *)ctx;
+    glifo_tinta_directo(d, o->cobertura, o->dev, o->recorte, o->c);
+}
+
 static void texto(void *base, const Texto *t, const Clip *clip) {
     DispositivoAnacleto *d = (DispositivoAnacleto *)base;
     if (d->saltar) return;  // contenido de una textura ya dibujada
@@ -3393,6 +3876,8 @@ static void texto(void *base, const Texto *t, const Clip *clip) {
     d->ult_circ_valido = 0;
     Estado *e = estado_actual(d);
     if (!d->destino || !t || !t->cadena || t->n == 0) return;
+    int en_ko = ko_activo(d);
+    int clip_rect = clip_todo_rect_alineado(clip, e->ctm);
     // ISO 32000-1 tabla 106: Tr=0 rellena, 1 traza, 2 ambos, 3 invisible,
     // 4-6 añaden recorte, 7 solo recorta.
     int mr = t->modo_render;
@@ -3490,9 +3975,20 @@ static void texto(void *base, const Texto *t, const Clip *clip) {
                     }
                     if ((dev.x1 - dev.x0) < 1.0 && (dev.y1 - dev.y0) < 1.0) {
                         Rect recorte = rect_interseca(dev, recorte_op);
-                        if (!rect_vacio_p(recorte))
-                            glifo_tinta_directo(d, sg->cobertura, dev, recorte,
-                                                rellena ? c_relleno : c_trazo);
+                        if (!rect_vacio_p(recorte)) {
+                            Color ct = rellena ? c_relleno : c_trazo;
+                            if (!clip_rect || en_ko) {
+                                OpGlifoTintaCtx og = {
+                                    sg->cobertura, dev, recorte,
+                                    en_ko ? (Color){ct.r, ct.g, ct.b, 1.0f} : ct,
+                                };
+                                float elem_op = ct.a < 0.0f ? 0.0f : (ct.a > 1.0f ? 1.0f : ct.a);
+                                operar_con_mascara_o_ko(d, e, clip, recorte, !clip_rect,
+                                                        en_ko, elem_op, op_glifo_tinta_cb, &og);
+                            } else {
+                                glifo_tinta_directo(d, sg->cobertura, dev, recorte, ct);
+                            }
+                        }
                         avance += sg->avance;
                         i += (size_t)paso;
                         continue;
@@ -3543,11 +4039,46 @@ static void texto(void *base, const Texto *t, const Clip *clip) {
                 if (!rect_vacio_p(recorte)) {
                     if (rellena || traza) {
                         if (!compuesta && !gn && (dev.x1 - dev.x0) < 1 &&
-                            (dev.y1 - dev.y0) < 1)
-                            glifo_tinta(d, f, unicode, caja, dev, recorte,
-                                        rellena ? c_relleno : c_trazo);
-                        else
+                            (dev.y1 - dev.y0) < 1) {
+                            if (!clip_rect || en_ko) {
+                                double caja_area = (caja.x1 - caja.x0) * (caja.y1 - caja.y0);
+                                double cob = caja_area > 0 ? fuente_area_tinta(f, unicode, 1.0) / caja_area : 0.0;
+                                if (cob > 1.0) cob = 1.0;
+                                Color ct = rellena ? c_relleno : c_trazo;
+                                OpGlifoTintaCtx og = {
+                                    cob, dev, recorte,
+                                    en_ko ? (Color){ct.r, ct.g, ct.b, 1.0f} : ct,
+                                };
+                                float elem_op = ct.a < 0.0f ? 0.0f : (ct.a > 1.0f ? 1.0f : ct.a);
+                                operar_con_mascara_o_ko(d, e, clip, recorte, !clip_rect,
+                                                        en_ko, elem_op, op_glifo_tinta_cb, &og);
+                            } else {
+                                glifo_tinta(d, f, unicode, caja, dev, recorte,
+                                            rellena ? c_relleno : c_trazo);
+                            }
+                        } else if (!clip_rect && !en_ko) {
+                            OpGlifoCtx og = {&g, gm, recorte, c_relleno, c_trazo,
+                                             rellena, traza};
+                            operar_con_mascara_o_ko(d, e, clip, recorte, 1, 0,
+                                                    1.0f, op_glifo_cb, &og);
+                        } else if (en_ko) {
+                            if (rellena) {
+                                Color cr = {c_relleno.r, c_relleno.g, c_relleno.b, 1.0f};
+                                float op = c_relleno.a < 0.0f ? 0.0f : (c_relleno.a > 1.0f ? 1.0f : c_relleno.a);
+                                OpGlifoCtx og = {&g, gm, recorte, cr, cr, 1, 0};
+                                operar_con_mascara_o_ko(d, e, clip, recorte, !clip_rect, 1,
+                                                        op, op_glifo_cb, &og);
+                            }
+                            if (traza) {
+                                Color ct = {c_trazo.r, c_trazo.g, c_trazo.b, 1.0f};
+                                float op = c_trazo.a < 0.0f ? 0.0f : (c_trazo.a > 1.0f ? 1.0f : c_trazo.a);
+                                OpGlifoCtx og = {&g, gm, recorte, ct, ct, 0, 1};
+                                operar_con_mascara_o_ko(d, e, clip, recorte, !clip_rect, 1,
+                                                        op, op_glifo_cb, &og);
+                            }
+                        } else {
                             glifo_pintar(d, &g, gm, recorte, c_relleno, c_trazo, rellena, traza, e);
+                        }
                     }
                 }
             }
@@ -3594,12 +4125,14 @@ static double limita(double v, double a, double b) {
     return v < a ? a : (v > b ? b : v);
 }
 
-static void funcion_eval(const FuncionPdf *f, const double *in, double *out) {
+static void funcion_eval(const FuncionPdf *f, const double *in, int n_in, double *out) {
     if (!f) return;
     for (int k = 0; k < f->n_salida; k++) out[k] = 0;
-    double x[FUNCION_MAX_DIM];
-    for (int i = 0; i < f->n_entrada && i < FUNCION_MAX_DIM; i++)
-        x[i] = limita(in[i], f->dominio[2 * i], f->dominio[2 * i + 1]);
+    double x[FUNCION_MAX_DIM] = {0};
+    for (int i = 0; i < f->n_entrada && i < FUNCION_MAX_DIM; i++) {
+        double v = (in && i < n_in) ? in[i] : 0.0;
+        x[i] = limita(v, f->dominio[2 * i], f->dominio[2 * i + 1]);
+    }
 
     switch (f->tipo) {
         case 0: {
@@ -3637,9 +4170,16 @@ static void funcion_eval(const FuncionPdf *f, const double *in, double *out) {
             break;
         }
         case 2: {
-            double d0 = f->dominio[0], d1 = f->dominio[1];
-            double t = d1 != d0 ? (x[0] - d0) / (d1 - d0) : 0;
-            t = pow(limita(t, 0, 1), f->exponente);
+            // ISO 32000-1 §7.10.3: y_j = C0_j + x^N * (C1_j - C0_j), con x
+            // ya acotado a [Domain_0, Domain_1].
+            double v = x[0];
+            double t;
+            if (v < 0.0 && f->exponente != floor(f->exponente)) t = 0.0;
+            else if (v == 0.0 && f->exponente < 0.0) t = 0.0;
+            else {
+                t = pow(v, f->exponente);
+                if (!isfinite(t)) t = 0.0;
+            }
             for (int k = 0; k < f->n_salida; k++)
                 out[k] = f->c0[k] + t * (f->c1[k] - f->c0[k]);
             break;
@@ -3654,7 +4194,7 @@ static void funcion_eval(const FuncionPdf *f, const double *in, double *out) {
             t = limita(t, 0, 1);
             double e0 = f->codifica_hijos[2 * k], e1 = f->codifica_hijos[2 * k + 1];
             double entrada[FUNCION_MAX_DIM] = {e0 + t * (e1 - e0)};
-            funcion_eval(f->hijos[k], entrada, out);
+            funcion_eval(f->hijos[k], entrada, 1, out);
             break;
         }
         case 4: {
@@ -3751,6 +4291,7 @@ static FuncionPdf *funcion_pdf(PdfDoc *doc, const PdfObj *obj, SombraPdf *sp,
             break;
         }
         case 2: {
+            f->n_entrada = 1;  // ISO 32000-1 §7.10.3: siempre 1 entrada
             int n0 = lee_nums(pdf_dict_get(o, "C0"), f->c0, FUNCION_MAX_DIM);
             int n1 = lee_nums(pdf_dict_get(o, "C1"), f->c1, FUNCION_MAX_DIM);
             if (n0 < 1) {
@@ -3768,6 +4309,7 @@ static FuncionPdf *funcion_pdf(PdfDoc *doc, const PdfObj *obj, SombraPdf *sp,
             break;
         }
         case 3: {
+            f->n_entrada = 1;  // ISO 32000-1 §7.10.4: siempre 1 entrada
             const PdfObj *fs = pdf_dict_get(o, "Functions");
             int n = pdf_array_len(fs);
             if (n > FUNCION_MAX_DIM) n = FUNCION_MAX_DIM;
@@ -3837,7 +4379,7 @@ static void color_sombra(void *ctx, const double *comp, float rgb[3]) {
 static void evalua_sombra(void *ctx, const double *in, double *out) {
     EvalSombra *ev = (EvalSombra *)ctx;
     double tmp[FUNCION_MAX_DIM] = {0};
-    funcion_eval(ev->funcion, in, tmp);
+    funcion_eval(ev->funcion, in, ev->n_in, tmp);
     int n = ev->funcion ? ev->funcion->n_salida : 0;
     for (int k = 0; k < ev->ncomp; k++) out[k] = k < n ? tmp[k] : 0;
 }
@@ -3894,6 +4436,10 @@ static int sombra_def_pdf(PdfDoc *doc, const PdfObj *obj, SombraPdf *sp,
         if (sp->funcion->tipo == 4 && sp->funcion->jit && jit_tiene_lote(sp->funcion->jit))
             def->fn_lote = evalua_sombra_lote;
     } else if (tipo <= 3) {
+        double dominio[2] = {0.0, 1.0};
+        lee_nums(pdf_dict_get(obj, "Domain"), dominio, 2);
+        def->dominio[0] = dominio[0];
+        def->dominio[1] = dominio[1];
         lee_nums(pdf_dict_get(obj, "Coords"), def->coords, tipo == 2 ? 4 : 6);
         const PdfObj *ext = pdf_dict_get(obj, "Extend");
         for (int i = 0; i < 2; i++)
@@ -3968,27 +4514,63 @@ static SombraGuardada *sombra_de_objeto(DispositivoAnacleto *d, const PdfObj *ob
     g->funcion = sp.funcion;
     g->ncomp = def.ncomp;
     g->es_malla5 = def.tipo == SOMBRA_MALLA_RETICULA;
+    g->hay_fondo = 0;
+    memset(g->fondo, 0, sizeof g->fondo);
+    const PdfObj *bg = pdf_dict_get(obj, "Background");
+    if (bg && pdf_tipo(bg) == PDF_ARRAY && pdf_array_len(bg) >= def.ncomp) {
+        double comp[SOMBRA_MAX_COMP] = {0};
+        lee_nums(bg, comp, def.ncomp);
+        if (def.a_rgb) def.a_rgb(def.ctx_color, comp, g->fondo);
+        else sombra_color_estandar((void *)(intptr_t)def.ncomp, comp, g->fondo);
+        for (int i = 0; i < 3; i++) {
+            if (!(g->fondo[i] > 0.0f)) g->fondo[i] = 0.0f;
+            else if (g->fondo[i] > 1.0f) g->fondo[i] = 1.0f;
+        }
+        g->hay_fondo = 1;
+    }
     g->matriz = matriz;
     return g;
 }
 
-static int recorte_es_rect_simple(const RutaContenido *r) {
-    if (!r) return 1;
-    if (r->n != 4 && r->n != 5) return 0;
-    for (size_t i = 0; i < r->n; i++) {
-        if (r->seg[i].tipo == SEG_CURVA) return 0;
+static void sombra_llenar_fondo(LienzoSombra *l, Rect clip, const float bg[3]) {
+    if (!l || !l->datos || l->canales != 4) return;
+    if (!(clip.x0 <= clip.x1) || !(clip.y0 <= clip.y1)) return;
+    int ix0 = (int)ceil(fmax(clip.x0, -1.0) - 0.5);
+    int iy0 = (int)ceil(fmax(clip.y0, -1.0) - 0.5);
+    int ix1 = (int)ceil(fmin(clip.x1, (double)l->ancho + 1.0) - 0.5) - 1;
+    int iy1 = (int)ceil(fmin(clip.y1, (double)l->alto + 1.0) - 0.5) - 1;
+    if (ix0 < 0) ix0 = 0;
+    if (iy0 < 0) iy0 = 0;
+    if (ix1 >= l->ancho) ix1 = l->ancho - 1;
+    if (iy1 >= l->alto) iy1 = l->alto - 1;
+    if (ix0 > ix1 || iy0 > iy1) return;
+    uint8_t rgba[4] = {
+        (uint8_t)(bg[0] * 255.0f + 0.5f),
+        (uint8_t)(bg[1] * 255.0f + 0.5f),
+        (uint8_t)(bg[2] * 255.0f + 0.5f),
+        255u,
+    };
+    for (int y = iy0; y <= iy1; y++) {
+        uint8_t *row = l->datos + (size_t)y * (size_t)l->ancho * 4u + (size_t)ix0 * 4u;
+        for (int x = ix0; x <= ix1; x++, row += 4) memcpy(row, rgba, 4);
     }
-    // Verifica que todas las aristas sean horizontales o verticales.
-    for (size_t i = 0; i < r->n; i++) {
-        if (r->seg[i].tipo == SEG_MOVER || r->seg[i].tipo == SEG_CERRAR) continue;
-        Punto a = r->seg[i - 1].p0, b = r->seg[i].p0;
-        if (fabs(a.x - b.x) > 1e-6 && fabs(a.y - b.y) > 1e-6) return 0;
-    }
-    return 1;
 }
 
-static void sombreado(void *base, const Sombreado *s, const Clip *clip) {
-    DispositivoAnacleto *d = (DispositivoAnacleto *)base;
+typedef struct {
+    const Sombreado *s;
+    int con_fondo;
+} OpSombreadoCtx;
+
+static void sombreado_interno(DispositivoAnacleto *d, const Sombreado *s,
+                              const Clip *clip, int con_fondo);
+
+static void op_sombreado_cb(DispositivoAnacleto *d, void *ctx) {
+    const OpSombreadoCtx *o = (const OpSombreadoCtx *)ctx;
+    sombreado_interno(d, o->s, NULL, o->con_fondo);
+}
+
+static void sombreado_interno(DispositivoAnacleto *d, const Sombreado *s,
+                              const Clip *clip, int con_fondo) {
     if (d->saltar) return;  // contenido de una textura ya dibujada
     circ_flush(d);
     d->ult_circ_valido = 0;
@@ -4002,100 +4584,30 @@ static void sombreado(void *base, const Sombreado *s, const Clip *clip) {
     if (rect_vacio_p(area)) return;
     SombraGuardada *g = sombra_de_objeto(d, s->objeto);
     if (!g) return;
+    int en_ko = ko_activo(d);
+    int clip_rect = clip_todo_rect_alineado(clip, e->ctm);
+    if (!clip_rect || en_ko) {
+        OpSombreadoCtx o = {s, con_fondo};
+        operar_con_mascara_o_ko(d, e, clip, area, !clip_rect, en_ko,
+                                1.0f, op_sombreado_cb, &o);
+        return;
+    }
     Matriz m_base = matriz_mul(g->matriz, matriz_mul(s->matriz, matriz_lienzo(d, e)));
-    EvalSombra ev = {g->funcion, g->ncomp};
+    int n_in = (int)pdf_num(pdf_dict_get(s->objeto, "ShadingType"), 0) == 1 ? 2 : 1;
+    EvalSombra ev = {g->funcion, g->ncomp, n_in};
     marcar_sucio(d, area);
     double t0 = perfil_ahora();
-
-    // Si hay algún recorte no rectangular (ej. una roseta con curvas), se
-    // rasteriza la máscara del recorte sobre la caja visible, se pinta el
-    // sombreado en un lienzo temporal y se compone con esa máscara.
-    int tiene_clip_curvo = 0;
-    if (clip && clip->recortes) {
-        for (size_t i = 0; i < clip->n; i++) {
-            if (clip->recortes[i].ruta && !recorte_es_rect_simple(clip->recortes[i].ruta)) {
-                tiene_clip_curvo = 1;
-                break;
-            }
-        }
-    }
-    Rect dst_area = rect_pixeles(rect_interseca(rect_trasladar(area, -d->origen.x, -d->origen.y),
-                                                rect_lienzo(d->destino)));
-    if (tiene_clip_curvo && !rect_vacio_p(dst_area)) {
-        int x0 = (int)dst_area.x0, y0 = (int)dst_area.y0;
-        int w = pixeles_de(dst_area.x1 - dst_area.x0);
-        int h = pixeles_de(dst_area.y1 - dst_area.y0);
-        if (w > 0 && h > 0 && (int64_t)w * h <= 16777216) {
-            Lienzo *tmp = lienzo_nuevo(w, h);
-            Lienzo *ml = lienzo_nuevo(w, h);
-            Pintor *mp = ml ? pintor_nuevo(ml) : NULL;
-            uint8_t *alfa_m = a_malloc((size_t)w * (size_t)h);
-            if (tmp && ml && mp && alfa_m) {
-                Matriz m_clip = matriz_mul(matriz_lienzo(d, e), traslacion(-(double)x0, -(double)y0));
-                pintor_matriz(mp, m_clip);
-                for (size_t i = 0; i < clip->n; i++) {
-                    if (!clip->recortes[i].ruta || recorte_es_rect_simple(clip->recortes[i].ruta))
-                        continue;
-                    Ruta *rr = ruta_raster_de(clip->recortes[i].ruta);
-                    if (rr) {
-                        pintor_clip_ruta(mp, rr, clip->recortes[i].regla ? REGLA_PAR_IMPAR : REGLA_NO_NULA);
-                        ruta_libre(rr);
-                    }
-                }
-                pintor_matriz(mp, matriz_identidad());
-                pintor_color_relleno(mp, (Color){1, 1, 1, 1});
-                Ruta *cuadro = ruta_nueva();
-                if (cuadro) {
-                    ruta_rect(cuadro, 0, 0, (double)w, (double)h);
-                    pintor_rellenar(mp, cuadro, REGLA_NO_NULA);
-                    ruta_libre(cuadro);
-                }
-                const uint8_t *md = lienzo_datos_const(ml);
-                int mpaso = lienzo_paso(ml);
-                for (int yy = 0; yy < h; yy++) {
-                    const uint8_t *fila = md + (size_t)yy * (size_t)mpaso;
-                    uint8_t *dst = alfa_m + (size_t)yy * (size_t)w;
-                    for (int xx = 0; xx < w; xx++) dst[xx] = fila[xx * 4 + 3];
-                }
-                LienzoSombra ls = {w, h, 4, lienzo_datos(tmp)};
-                Matriz m_tmp = matriz_mul(m_base, traslacion(-(double)x0, -(double)y0));
-                sombra_pintar_paralelo(&ls, g->sombra, m_tmp, (Rect){0, 0, (double)w, (double)h},
-                                       g->funcion ? evalua_sombra : NULL, &ev,
-                                       d->pool ? pool_nucleos(d->pool) : 1);
-                LienzoTrans destino, fuente;
-                if (lienzo_trans_de(d->destino, &destino) && lienzo_trans_de(tmp, &fuente)) {
-                    MascaraSuave ms = {w, h, (ptrdiff_t)w, alfa_m};
-                    EntrePaso paso;
-                    memset(&paso, 0, sizeof paso);
-                    paso.lienzo = fuente;
-                    paso.modo = TRANS_NORMAL;
-                    paso.alfa = 1.0f;
-                    paso.mascara = &ms;
-                    paso.aislado = 1;
-                    trans_componer(&destino, &paso, x0, y0);
-                }
-                free(alfa_m);
-                pintor_libre(mp);
-                lienzo_libre(ml);
-                lienzo_libre(tmp);
-                PERFIL(PERFIL_SOMBREAR, perfil_ns_desde(t0));
-                return;
-            }
-            free(alfa_m);
-            pintor_libre(mp);
-            lienzo_libre(ml);
-            lienzo_libre(tmp);
-        }
-    }
 
     LienzoSombra ls = {lienzo_ancho(d->destino), lienzo_alto(d->destino), 4,
                        lienzo_datos(d->destino)};
     Rect srect = rect_trasladar(area, -d->origen.x, -d->origen.y);
+    int aplicar_fondo = con_fondo && g->hay_fondo;
+    if (aplicar_fondo) sombra_llenar_fondo(&ls, srect, g->fondo);
     int cubre_todo = srect.x0 <= 0.5 && srect.y0 <= 0.5 &&
                      srect.x1 >= (double)ls.ancho - 0.5 &&
                      srect.y1 >= (double)ls.alto - 0.5;
     size_t nbytes = (size_t)ls.ancho * (size_t)ls.alto * 4u;
-    if (g->es_malla5 && cubre_todo && nbytes > 0 && nbytes <= (16u << 20)) {
+    if (!aplicar_fondo && g->es_malla5 && cubre_todo && nbytes > 0 && nbytes <= (16u << 20)) {
         if (d->sombra_cache_obj == s->objeto && d->sombra_cache_datos &&
             d->sombra_cache_w == ls.ancho && d->sombra_cache_h == ls.alto &&
             matriz_igual(d->sombra_cache_m, m_base)) {
@@ -4125,6 +4637,10 @@ static void sombreado(void *base, const Sombreado *s, const Clip *clip) {
                            g->funcion ? evalua_sombra : NULL, &ev,
                            d->pool ? pool_nucleos(d->pool) : 1);
     PERFIL(PERFIL_SOMBREAR, perfil_ns_desde(t0));
+}
+
+static void sombreado(void *base, const Sombreado *s, const Clip *clip) {
+    sombreado_interno((DispositivoAnacleto *)base, s, clip, 0);
 }
 
 // ------------------------------------------------------------------ imágenes
@@ -4295,6 +4811,17 @@ static int intentar_flate_rgb8_directo(DispositivoAnacleto *d, const PdfObj *obj
     return 1;
 }
 
+typedef struct {
+    const ImagenPintada *im;
+} OpImagenCtx;
+
+static void imagen(void *base, const ImagenPintada *im, const Clip *clip);
+
+static void op_imagen_cb(DispositivoAnacleto *d, void *ctx) {
+    const OpImagenCtx *o = (const OpImagenCtx *)ctx;
+    imagen(d, o->im, NULL);
+}
+
 static void imagen(void *base, const ImagenPintada *im, const Clip *clip) {
     DispositivoAnacleto *d = (DispositivoAnacleto *)base;
     if (d->saltar) return;  // contenido de una textura ya dibujada
@@ -4302,6 +4829,30 @@ static void imagen(void *base, const ImagenPintada *im, const Clip *clip) {
     d->ult_circ_valido = 0;
     Estado *e = estado_actual(d);
     if (!d->destino || !im) return;
+    int en_ko = ko_activo(d);
+    int clip_rect = clip_todo_rect_alineado(clip, e->ctm);
+    if (!clip_rect || en_ko) {
+        if (im->objeto && !d->doc) return;
+        Rect unidad = {0, 0, 1, 1};
+        Matriz m_dev = matriz_mul(im->matriz, e->ctm);
+        Rect area = rect_interseca(caja_transformada(unidad, m_dev),
+                                   recorte_operacion(d, e, clip));
+        if (rect_vacio_p(area)) return;
+        float elem_op = 1.0f;
+        ImagenPintada im_cp = *im;
+        if (en_ko && im->con_mascara) {
+            Color cm = (im->color.a > 0.0f || im->opacidad > 0.0)
+                           ? color_con_alfa(im->color, im->opacidad)
+                           : color_con_alfa(e->relleno, e->opacidad_relleno);
+            elem_op = cm.a < 0.0f ? 0.0f : (cm.a > 1.0f ? 1.0f : cm.a);
+            im_cp.color = (Color){cm.r, cm.g, cm.b, 1.0f};
+            im_cp.opacidad = 1.0;
+        }
+        OpImagenCtx o = {&im_cp};
+        operar_con_mascara_o_ko(d, e, clip, area, !clip_rect, en_ko,
+                                elem_op, op_imagen_cb, &o);
+        return;
+    }
     if (im->objeto) {
         if (!d->doc) return;
         Rect unidad = {0, 0, 1, 1};
@@ -6921,6 +7472,25 @@ static int pat_dag_pintar(DispositivoAnacleto *d, const Estado *e,
     return 1;
 }
 
+typedef struct {
+    const RutaContenido *r;
+    int regla;
+    const PatronRelleno *patron;
+    int en_ko;
+} OpPatronCtx;
+
+static void dispositivo_rellenar_patron(void *ctx, const RutaContenido *r, int regla,
+                                       const PatronRelleno *patron, const Clip *clip);
+
+static void op_patron_cb(DispositivoAnacleto *d, void *ctx) {
+    const OpPatronCtx *o = (const OpPatronCtx *)ctx;
+    Estado *e = estado_actual(d);
+    double op_ant = e->opacidad_relleno;
+    if (o->en_ko) e->opacidad_relleno = 1.0;
+    dispositivo_rellenar_patron(d, o->r, o->regla, o->patron, NULL);
+    estado_actual(d)->opacidad_relleno = op_ant;
+}
+
 static void dispositivo_rellenar_patron(void *ctx, const RutaContenido *r, int regla,
                                        const PatronRelleno *patron, const Clip *clip) {
     DispositivoAnacleto *d = (DispositivoAnacleto *)ctx;
@@ -6951,11 +7521,23 @@ static void dispositivo_rellenar_patron(void *ctx, const RutaContenido *r, int r
                                 ? rect_interseca(clip->caja, r->caja)
                                 : r->caja;
                 Clip c2 = {rr, n + 1, caja};
-                sombreado(d, &so, &c2);
+                sombreado_interno(d, &so, &c2, 1);
                 free(rr);
             }
         }
         return;
+    }
+    if (!d->solo_media) {
+        int en_ko = ko_activo(d);
+        int clip_rect = clip_todo_rect_alineado(clip, e->ctm);
+        if (!clip_rect || en_ko) {
+            float op = (float)(e->opacidad_relleno < 0.0 ? 0.0
+                               : (e->opacidad_relleno > 1.0 ? 1.0 : e->opacidad_relleno));
+            OpPatronCtx o = {r, regla, patron, en_ko};
+            operar_con_mascara_o_ko(d, e, clip, area, !clip_rect, en_ko,
+                                    en_ko ? op : 1.0f, op_patron_cb, &o);
+            return;
+        }
     }
     if (!d->solo_media && !patron->sin_color && patron->objeto &&
         lienzo_formato(d->destino) == LIENZO_U8 &&
@@ -7297,11 +7879,107 @@ static int mascara_pintar(DispositivoAnacleto *d, const PdfObj *smask, Rect zona
 // lo convierte en un canal gris. La vista queda en `g`. Si no se puede pintar,
 // el grupo se compondrá sin máscara. `ctm` es la CTM del dispositivo al abrir el
 // grupo (ver mascara_pintar).
+// Rellena la región [0, ancho) x [0, alto) de `l` con /BC (ISO 32000-1 §11.6.5.3)
+// para máscaras suaves de luminancia.
+static void mascara_llenar_bc(DispositivoAnacleto *d, const PdfObj *smask,
+                              int ancho, int alto, Lienzo *l) {
+    if (!d || !d->doc || !smask || !l || lienzo_formato(l) != LIENZO_U8) return;
+    const PdfObj *bc = pdf_dict_get(smask, "BC");
+    if (!bc || pdf_tipo(bc) != PDF_ARRAY || pdf_array_len(bc) < 1) return;
+    const PdfObj *form = pdf_dict_get(smask, "G");
+    const PdfObj *grp = form ? pdf_dict_get(form, "Group") : NULL;
+    const PdfObj *cs_obj = grp ? pdf_dict_get(grp, "CS") : NULL;
+    uint8_t rgb[3] = {0, 0, 0};
+    int convertido = 0;
+    if (cs_obj) {
+        ColorEspacio *cs = color_espacio(d->doc, cs_obj);
+        if (cs) {
+            int nc = color_componentes(cs);
+            if (nc > 0 && nc <= SOMBRA_MAX_COMP) {
+                double vals[SOMBRA_MAX_COMP] = {0};
+                float fvals[SOMBRA_MAX_COMP] = {0};
+                lee_nums(bc, vals, nc);
+                for (int i = 0; i < nc; i++) fvals[i] = (float)vals[i];
+                color_convertir_uno(cs, fvals, rgb);
+                convertido = 1;
+            }
+            color_espacio_libre(cs);
+        }
+    }
+    if (!convertido) {
+        int n = pdf_array_len(bc);
+        double v[4] = {0};
+        lee_nums(bc, v, n > 4 ? 4 : n);
+        float f[3] = {0, 0, 0};
+        if (n >= 4) {
+            double k = v[3];
+            f[0] = (float)((1.0 - v[0]) * (1.0 - k));
+            f[1] = (float)((1.0 - v[1]) * (1.0 - k));
+            f[2] = (float)((1.0 - v[2]) * (1.0 - k));
+        } else if (n >= 3) {
+            f[0] = (float)v[0];
+            f[1] = (float)v[1];
+            f[2] = (float)v[2];
+        } else {
+            f[0] = f[1] = f[2] = (float)v[0];
+        }
+        for (int i = 0; i < 3; i++) {
+            float c = f[i] < 0.0f ? 0.0f : (f[i] > 1.0f ? 1.0f : f[i]);
+            rgb[i] = (uint8_t)(c * 255.0f + 0.5f);
+        }
+    }
+    if (rgb[0] == 0 && rgb[1] == 0 && rgb[2] == 0) return;
+    uint8_t rgba[4] = {rgb[0], rgb[1], rgb[2], 255u};
+    uint8_t *datos = lienzo_datos(l);
+    int paso = lienzo_paso(l);
+    for (int y = 0; y < alto; y++) {
+        uint8_t *row = datos + (size_t)y * (size_t)paso;
+        for (int x = 0; x < ancho; x++) memcpy(row + (size_t)x * 4u, rgba, 4);
+    }
+}
+
+// Aplica la función de transferencia /TR de la /SMask in-place (ISO 32000-1 §11.6.5.2).
+static void mascara_aplicar_tr(DispositivoAnacleto *d, const PdfObj *smask,
+                               MascaraSuave *ms) {
+    if (!d || !d->doc || !smask || !ms || !ms->datos) return;
+    const PdfObj *tr = pdf_dict_get(smask, "TR");
+    if (!tr) return;
+    tr = pdf_resolver(d->doc, tr);
+    if (!tr) return;
+    if (pdf_tipo(tr) == PDF_NOMBRE) {
+        const char *nom = pdf_nombre(tr);
+        if (!nom || strcmp(nom, "Identity") == 0) return;
+        return;
+    }
+    SombraPdf sp;
+    memset(&sp, 0, sizeof sp);
+    FuncionPdf *fn = funcion_pdf(d->doc, tr, &sp, 0);
+    if (fn) {
+        uint8_t lut[256];
+        for (int i = 0; i < 256; i++) {
+            double in = (double)i / 255.0;
+            double out[FUNCION_MAX_DIM] = {0};
+            funcion_eval(fn, &in, 1, out);
+            double v = limita(out[0], 0.0, 1.0);
+            if (!isfinite(v)) v = 0.0;
+            lut[i] = (uint8_t)(v * 255.0 + 0.5);
+        }
+        uint8_t *base = (uint8_t *)ms->datos;
+        for (int y = 0; y < ms->alto; y++) {
+            uint8_t *row = base + (ptrdiff_t)y * ms->zancada;
+            for (int x = 0; x < ms->ancho; x++) row[x] = lut[row[x]];
+        }
+    }
+    sombra_pdf_libre(&sp);
+}
+
 static void mascara_preparar(DispositivoAnacleto *d, const Grupo *grupo, Rect zona,
                              Rect area, Matriz ctm, int ancho, int alto, GrupoTrans *g) {
     Pintor *pincel = NULL;
     Lienzo *l = lienzo_tomar(d, ancho, alto, &pincel);
     if (!l) return;
+    if (grupo->mascara_luminancia)
+        mascara_llenar_bc(d, grupo->mascara, ancho, alto, l);
     if (!mascara_pintar(d, grupo->mascara, zona, area, ctm, l, &pincel, grupo)) {
         lienzo_devolver(d, l, (Rect){0, 0, ancho, alto}, pincel);
         return;
@@ -7319,7 +7997,9 @@ static void mascara_preparar(DispositivoAnacleto *d, const Grupo *grupo, Rect zo
         lienzo_devolver(d, l, (Rect){0, 0, ancho, alto}, pincel);
         g->lienzo_mascara = NULL;
         g->pincel_mascara = NULL;
+        return;
     }
+    mascara_aplicar_tr(d, grupo->mascara, &g->mascara);
 }
 
 // ------------------------------------------------------------------ grupos
@@ -7327,6 +8007,8 @@ static void mascara_preparar(DispositivoAnacleto *d, const Grupo *grupo, Rect zo
 static void grupo_inicio(void *base, const Grupo *grupo) {
     DispositivoAnacleto *d = (DispositivoAnacleto *)base;
     if (!grupo) return;
+    int knockout = grupo->knockout || d->sig_knockout;
+    d->sig_knockout = 0;
     circ_flush(d);
     d->ult_circ_valido = 0;
 
@@ -7359,7 +8041,7 @@ static void grupo_inicio(void *base, const Grupo *grupo) {
     ModoFusion modo = trans_modo_por_nombre(grupo->fusion);
     // Sin modo de fusión ni máscara el grupo no aísla: se pinta sobre el
     // destino y sus pintadas ya ensucian la zona del padre.
-    int aislar = grupo->aislado || grupo->knockout || modo != TRANS_NORMAL ||
+    int aislar = grupo->aislado || knockout || modo != TRANS_NORMAL ||
                  grupo->mascara != NULL;
     Rect area = rect_vacio();
     if (aislar && d->destino && !rect_vacio_p(e->clip))
@@ -7373,7 +8055,9 @@ static void grupo_inicio(void *base, const Grupo *grupo) {
     uint64_t firma = 0;
     unsigned usos = 0;
     Textura *textura = NULL;
+    int padre_ko = ko_activo(d);
     int cacheable = grupo->aislado && !grupo->mascara && !grupo->recortado &&
+                    !padre_ko &&
                     !rect_vacio_p(zona) && rect_finito(zona) && !rect_vacio_p(area) &&
                     (area.x1 - area.x0) > 0 && (area.y1 - area.y0) > 0;
     // Un Form aislado con /BBox local se renderiza sin giro (en su propia caja)
@@ -7432,7 +8116,7 @@ static void grupo_inicio(void *base, const Grupo *grupo) {
         }
     }
     if (cacheable) {
-        firma = firma_textura(d, e, grupo, zona, area, sin_rotar);
+        firma = firma_textura(d, e, grupo, knockout, zona, area, sin_rotar);
         usos = textura_anotar_uso(d, firma);
         if (usos >= TEXTURA_USOS_MIN)
             textura = textura_buscar(d, grupo->objeto, firma, (int)d->n_grupos,
@@ -7448,6 +8132,8 @@ static void grupo_inicio(void *base, const Grupo *grupo) {
     g.pincel_anterior = d->pincel;
     g.pincel_lienzo_anterior = d->pincel_lienzo;
     g.modo = modo;
+    g.aislado = grupo->aislado;
+    g.knockout = knockout;
     g.sucio = rect_vacio();
     g.sucio_anterior = d->sucio;
     g.alfa = (float)grupo->alfa;
@@ -7506,6 +8192,55 @@ static void grupo_inicio(void *base, const Grupo *grupo) {
                 d->sucio = rect_vacio();
                 d->pincel = aparcado;
                 d->pincel_lienzo = aparcado ? l : NULL;
+                // Knockout no aislado (/I false /K true): guardar instantánea B_0
+                // del fondo y copiarla al lienzo del grupo (ISO 32000-1 §11.4.6).
+                if (knockout && !grupo->aislado && !sin_rotar && g.anterior &&
+                    lienzo_formato(g.anterior) == LIENZO_U8 &&
+                    lienzo_formato(l) == LIENZO_U8) {
+                    Pintor *p_ko = NULL;
+                    Lienzo *b0 = lienzo_tomar(d, ancho, alto, &p_ko);
+                    pintor_libre(p_ko);
+                    if (b0) {
+                        int aw = lienzo_ancho(g.anterior), ah = lienzo_alto(g.anterior);
+                        int ap = lienzo_paso(g.anterior);
+                        int lp = lienzo_paso(l), bp = lienzo_paso(b0);
+                        int ox = (int)floor(area.x0 - g.origen_anterior.x);
+                        int oy = (int)floor(area.y0 - g.origen_anterior.y);
+                        const uint8_t *ad = lienzo_datos_const(g.anterior);
+                        uint8_t *ld = lienzo_datos(l), *bd = lienzo_datos(b0);
+                        for (int y = 0; y < alto; y++) {
+                            int sy = oy + y;
+                            uint8_t *lr = ld + (size_t)y * (size_t)lp;
+                            uint8_t *br = bd + (size_t)y * (size_t)bp;
+                            if (sy < 0 || sy >= ah) {
+                                memset(lr, 0, (size_t)ancho * 4u);
+                                memset(br, 0, (size_t)ancho * 4u);
+                                continue;
+                            }
+                            int sx0 = ox < 0 ? 0 : ox;
+                            int dx0 = sx0 - ox;
+                            int cnt = (ox + ancho > aw ? aw : ox + ancho) - sx0;
+                            if (dx0 > 0) {
+                                memset(lr, 0, (size_t)dx0 * 4u);
+                                memset(br, 0, (size_t)dx0 * 4u);
+                            }
+                            if (cnt > 0) {
+                                const uint8_t *sr = ad + (size_t)sy * (size_t)ap + (size_t)sx0 * 4u;
+                                memcpy(lr + (size_t)dx0 * 4u, sr, (size_t)cnt * 4u);
+                                memcpy(br + (size_t)dx0 * 4u, sr, (size_t)cnt * 4u);
+                            }
+                            int fin = dx0 + (cnt > 0 ? cnt : 0);
+                            if (fin < ancho) {
+                                memset(lr + (size_t)fin * 4u, 0, (size_t)(ancho - fin) * 4u);
+                                memset(br + (size_t)fin * 4u, 0, (size_t)(ancho - fin) * 4u);
+                            }
+                        }
+                        g.fondo_ko = b0;
+                        g.ko_w = ancho;
+                        g.ko_h = alto;
+                        d->sucio = (Rect){0, 0, (double)ancho, (double)alto};
+                    }
+                }
                 // La máscara suave va en su propio lienzo, del mismo tamaño y
                 // origen que el del grupo.
                 if (grupo->mascara)
@@ -7524,6 +8259,8 @@ static void grupo_inicio(void *base, const Grupo *grupo) {
             d->pincel_lienzo = g.pincel_lienzo_anterior;
             lienzo_devolver(d, g.lienzo, g.sucio, pincel_grupo);
         }
+        if (g.fondo_ko)
+            lienzo_devolver(d, g.fondo_ko, (Rect){0, 0, (double)g.ko_w, (double)g.ko_h}, NULL);
         if (g.lienzo_mascara)
             lienzo_devolver(d, g.lienzo_mascara,
                             (Rect){0, 0, g.mascara.ancho, g.mascara.alto},
@@ -7577,9 +8314,77 @@ static void grupo_fin(void *base) {
             LienzoTrans destino, fuente;
             if (!rect_vacio_p(en_padre) && lienzo_trans_de(d->destino, &destino) &&
                 lienzo_trans_de(g.lienzo, &fuente)) {
-                if (g.sin_rotar) {
+                int px = (int)floor(g.area.x0 - g.origen_anterior.x);
+                int py = (int)floor(g.area.y0 - g.origen_anterior.y);
+                int padre_ko = ko_activo(d);
+                if (g.fondo_ko) {
+                    int cw = g.ko_w, ch = g.ko_h;
+                    int x0 = px < 0 ? -px : 0;
+                    int y0 = py < 0 ? -py : 0;
+                    int x1 = px + cw > destino.ancho ? destino.ancho - px : cw;
+                    int y1 = py + ch > destino.alto ? destino.alto - py : ch;
+                    if (g.modo == TRANS_NORMAL && g.alfa >= 0.999f && !g.tiene_mascara) {
+                        for (int y = y0; y < y1; y++) {
+                            if (x1 > x0)
+                                memcpy(destino.datos + (ptrdiff_t)(py + y) * destino.zancada +
+                                           (ptrdiff_t)(px + x0) * 4,
+                                       fuente.datos + (ptrdiff_t)y * fuente.zancada +
+                                           (ptrdiff_t)x0 * 4,
+                                       (size_t)(x1 - x0) * 4u);
+                        }
+                    } else if (g.modo == TRANS_NORMAL) {
+                        LienzoTrans b0_t;
+                        int tiene_b0 = lienzo_trans_de(g.fondo_ko, &b0_t);
+                        float ga = g.alfa < 0.f ? 0.f : (g.alfa > 1.f ? 1.f : g.alfa);
+                        for (int y = y0; y < y1; y++) {
+                            uint8_t *dr = destino.datos + (ptrdiff_t)(py + y) * destino.zancada;
+                            const uint8_t *sr = fuente.datos + (ptrdiff_t)y * fuente.zancada;
+                            const uint8_t *br = tiene_b0 ? b0_t.datos + (ptrdiff_t)y * b0_t.zancada : NULL;
+                            const uint8_t *mr = (g.tiene_mascara && g.mascara.datos && y < g.mascara.alto)
+                                                    ? g.mascara.datos + (ptrdiff_t)y * g.mascara.zancada
+                                                    : NULL;
+                            for (int x = x0; x < x1; x++) {
+                                float k = ga * (mr && x < g.mascara.ancho ? (float)mr[x] * (1.f / 255.f) : 1.f);
+                                float ik = 1.f - k;
+                                uint8_t *dp = dr + (ptrdiff_t)(px + x) * 4;
+                                const uint8_t *sp = sr + (ptrdiff_t)x * 4;
+                                const uint8_t *bp = br ? br + (ptrdiff_t)x * 4 : dp;
+                                for (int c = 0; c < 4; c++) {
+                                    float v = ik * (float)bp[c] + k * (float)sp[c] + 0.5f;
+                                    dp[c] = v < 0.f ? 0 : (v > 255.f ? 255 : (uint8_t)v);
+                                }
+                            }
+                        }
+                    } else {
+                        // ponytail: knockout no aislado con /BM != Normal usa
+                        // composición directa sin retirada de fondo (§11.4.4).
+                        EntrePaso paso;
+                        memset(&paso, 0, sizeof paso);
+                        paso.lienzo = fuente;
+                        paso.lienzo.ancho = cw;
+                        paso.lienzo.alto = ch;
+                        paso.modo = g.modo;
+                        paso.alfa = g.alfa;
+                        paso.mascara = g.tiene_mascara ? &g.mascara : NULL;
+                        paso.knockout = 1;
+                        trans_componer(&destino, &paso, px, py);
+                    }
+                } else if (g.sin_rotar) {
                     textura_componer_afin(d, fuente.datos, g.bw, g.bh,
                                           fuente.zancada, g.bbox_local, g.m_local_dev, g.area,
+                                          g.modo, g.alfa,
+                                          g.tiene_mascara ? &g.mascara : NULL);
+                } else if (padre_ko) {
+                    Lienzo *pb0 = !d->grupos[d->n_grupos - 1].aislado
+                                      ? d->grupos[d->n_grupos - 1].fondo_ko
+                                      : NULL;
+                    LienzoTrans pb0_t;
+                    const LienzoTrans *pb0_ptr = (pb0 && lienzo_trans_de(pb0, &pb0_t)) ? &pb0_t : NULL;
+                    fuente.ancho = pixeles_de(g.area.x1 - g.area.x0);
+                    fuente.alto = pixeles_de(g.area.y1 - g.area.y0);
+                    if (fuente.ancho > lienzo_ancho(g.lienzo)) fuente.ancho = lienzo_ancho(g.lienzo);
+                    if (fuente.alto > lienzo_alto(g.lienzo)) fuente.alto = lienzo_alto(g.lienzo);
+                    trans_knockout_mezcla(&destino, pb0_ptr, &fuente, NULL, px, py,
                                           g.modo, g.alfa,
                                           g.tiene_mascara ? &g.mascara : NULL);
                 } else {
@@ -7590,9 +8395,8 @@ static void grupo_fin(void *base) {
                     paso.alfa = g.alfa;
                     paso.mascara = g.tiene_mascara ? &g.mascara : NULL;
                     paso.aislado = 1;
-                    trans_componer(&destino, &paso,
-                                   (int)floor(g.area.x0 - g.origen_anterior.x),
-                                   (int)floor(g.area.y0 - g.origen_anterior.y));
+                    paso.knockout = g.knockout;
+                    trans_componer(&destino, &paso, px, py);
                 }
             }
         }
@@ -7604,6 +8408,8 @@ static void grupo_fin(void *base) {
             textura_guardar(d, &g);
         lienzo_devolver(d, g.lienzo, sucio_grupo, pincel_grupo);
     }
+    if (g.fondo_ko)
+        lienzo_devolver(d, g.fondo_ko, (Rect){0, 0, (double)g.ko_w, (double)g.ko_h}, NULL);
     if (g.lienzo_mascara)
         lienzo_devolver(d, g.lienzo_mascara,
                         (Rect){0, 0, g.mascara.ancho, g.mascara.alto}, g.pincel_mascara);
@@ -7669,6 +8475,9 @@ void dispositivo_reiniciar(Dispositivo *base, Lienzo *lienzo) {
     d->circ_destino = NULL;
     d->ult_circ_valido = 0;
     d->hay_recorte_forma = 0;
+    d->sig_knockout = 0;
+    clip_mascara_unref(d->clip_mask);
+    d->clip_mask = NULL;
     d->ultimo_error = A_OK;
     // Los pintores de banda y el pincel están ligados a un lienzo concreto: si
     // cambia, se sueltan para no quedarse con punteros al viejo.
@@ -7722,6 +8531,8 @@ void dispositivo_libre(Dispositivo *base) {
     free(d->circ_acc);
     free(d->guion_acc);
     free(d->punto_mask);
+    clip_mascara_unref(d->clip_mask);
+    d->clip_mask = NULL;
     for (int i = 0; i < BANDAS_MAX; i++) pintor_libre(d->pintores_banda[i]);
     free(d->sombra_cache_datos);
     for (int i = 0; i < d->n_libres; i++) {
@@ -7834,4 +8645,8 @@ void dispositivo_fuente(Dispositivo *base, Fuente *f, double tamano) {
 void dispositivo_modo_render(Dispositivo *base, int modo) {
     DispositivoAnacleto *d = (DispositivoAnacleto *)base;
     if (d) estado_actual(d)->modo_render = modo;
+}
+
+void dispositivo_siguiente_grupo_knockout(DispositivoAnacleto *d, int k) {
+    if (d) d->sig_knockout = k ? 1 : 0;
 }

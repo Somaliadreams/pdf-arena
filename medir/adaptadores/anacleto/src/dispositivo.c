@@ -8431,6 +8431,10 @@ static double dispositivo_escala(void *base) {
     return (isfinite(s) && s > 0.0) ? s : 1.0;
 }
 
+static void dispositivo_grupo_knockout_cb(void *base, int k) {
+    dispositivo_siguiente_grupo_knockout((DispositivoAnacleto *)base, k);
+}
+
 static const Dispositivo VTABLE = {
     .rellenar = rellenar,
     .trazar = trazar,
@@ -8443,6 +8447,7 @@ static const Dispositivo VTABLE = {
     .rellenar_patron = dispositivo_rellenar_patron,
     .saltando = dispositivo_saltando,
     .escala_dispositivo = dispositivo_escala,
+    .grupo_knockout = dispositivo_grupo_knockout_cb,
 };
 
 Dispositivo *dispositivo_nuevo(Lienzo *lienzo, Pool *pool) {

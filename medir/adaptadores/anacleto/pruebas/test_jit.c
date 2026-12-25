@@ -141,6 +141,8 @@ static void prueba_aritmetica(void) {
     una("{ 60 cos }", 0.5);
     una("{ 1 1 atan }", 45.0);
     una("{ 3 4 atan }", atan2(3.0, 4.0) * (180.0 / 3.14159265358979323846));
+    una("{ -1 1 atan }", 315.0);
+    una("{ -1 -1 atan }", 225.0);
     una("{ 5 3 and }", 1.0);
     una("{ 5 3 or }", 7.0);
     una("{ 5 3 xor }", 6.0);

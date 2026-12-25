@@ -2869,7 +2869,12 @@ static double ay_not(double a) {
 
 static double ay_seno(double a) { return sin(a * (JIT_PI / 180.0)); }
 static double ay_coseno(double a) { return cos(a * (JIT_PI / 180.0)); }
-static double ay_atan(double a, double b) { return atan2(a, b) * (180.0 / JIT_PI); }
+static double ay_atan(double a, double b) {
+    double r = atan2(a, b) * (180.0 / JIT_PI);
+    if (r < 0.0) r += 360.0;
+    if (r >= 360.0) r = 0.0;
+    return r;
+}
 static double ay_exp(double a, double b) { return pow(a, b); }
 // ln y log: rangecheck si el operando no es positivo.
 static double ay_ln(double a) { return a > 0.0 ? log(a) : NAN; }

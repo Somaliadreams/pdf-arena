@@ -220,7 +220,7 @@ window.ARENA_INTERACTIVIDAD = {
   {
    "id": "teseo",
    "nombre": "Teseo 0.1.0",
-   "nota": "motor propio en Rust, sin dependencias",
+   "nota": "motor propio en Blood, sin dependencias",
    "autor": "aintoniodev",
    "emoji": null
   },
@@ -1529,24 +1529,24 @@ window.ARENA_INTERACTIVIDAD = {
    "dibujo": {}
   },
   "teseo": {
-   "inter": 0.6763,
+   "inter": 0.9484,
    "ms": {
-    "pasar": 5.48,
-    "abrir": 5.65,
-    "ampliar": 11.26,
-    "scroll": 1.57,
-    "salto": 2.16,
-    "zoom": 5.55,
-    "gigante": 37220.1
+    "pasar": 4.39,
+    "abrir": 5.38,
+    "ampliar": 10.19,
+    "scroll": 1.84,
+    "salto": 2.84,
+    "zoom": 6.13,
+    "gigante": 268.73
    },
    "p90": {
-    "pasar": 24.85,
-    "abrir": 65.21,
-    "ampliar": 94.37
+    "pasar": 9.31,
+    "abrir": 15.01,
+    "ampliar": 25.67
    },
    "malas": {
     "pasar": [
-     2,
+     0,
      575
     ],
     "abrir": [
@@ -1554,21 +1554,21 @@ window.ARENA_INTERACTIVIDAD = {
      57
     ],
     "ampliar": [
-     1,
+     0,
      60
     ]
    },
    "notas": {
-    "pasar": 0.7261,
-    "abrir": 0.6586,
-    "ampliar": 0.5706,
+    "pasar": 0.9462,
+    "abrir": 0.9579,
+    "ampliar": 0.8894,
     "scroll": 1.0,
     "salto": 1.0,
     "zoom": 1.0,
-    "gigante": 0.0
+    "gigante": 1.0
    },
-   "abrir": 5.2,
-   "zoom1000": 1.9,
+   "abrir": 7.86,
+   "zoom1000": 2.77,
    "estados": {
     "scroll": "ok",
     "zoom": "ok",

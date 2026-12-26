@@ -82,7 +82,7 @@
         <li><strong>Fidelity</strong>: on the pages with a computable answer, how close the drawing gets. Whatever it fails to draw (error, crash, out of time) or draws wrong is worth zero. It rewards whoever <em>gets the picture right</em>, not whoever sprints; plenty of mature engines approximate these monsters and score low.</li>
         <li><a href="#estabilidad"><strong>Stability</strong></a>: what happens with <em>hostile</em> PDFs, broken on purpose. Counts how many of 127 it survives without crashing, hanging or gobbling up all the memory.</li>
         <li><a href="#conformidad"><strong>Conformance</strong></a>: how many ISO 32000 features it really draws, using tiny valid PDFs (out of 99). This is <em>breadth</em>, what separates a 20-year-old engine from one written over a weekend.</li>
-      </ul><p class="meta">By the numbers: the champion draws <strong>16</strong> of 16 tests right; the most faithful scores <strong>99%</strong>; the smoothest gets <strong>90%</strong> on interactivity; <strong>11</strong> readers draw all 99 features; <strong>12</strong> survive all 127 hostile cases. Sorted by <strong>Score</strong>, the average of the other five axes multiplied by the basics (Everyday and Real); click a column name to sort by it, or a number to jump to its full table.</p></details>
+      </ul><p class="meta">By the numbers: the champion draws <strong>16</strong> of 16 tests right; the most faithful scores <strong>99%</strong>; the smoothest gets <strong>95%</strong> on interactivity; <strong>12</strong> readers draw all 99 features; <strong>13</strong> survive all 127 hostile cases. Sorted by <strong>Score</strong>, the average of the other five axes multiplied by the basics (Everyday and Real); click a column name to sort by it, or a number to jump to its full table.</p></details>
     <div class="desliza"><table class="resumen panorama">
       <thead>
         <tr>
@@ -98,6 +98,16 @@
         </tr>
       </thead>
       <tbody><tr>
+      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/aintoniodev/teseo-blood" target="_blank" rel="noopener" title="Engine's repository">Teseo 0.1.0</a> <a class="autor" href="https://github.com/aintoniodev" target="_blank" rel="noopener">(aintoniodev)</a></th>
+      <td class="centro media" title="98.6% on average across the other five axes × 100.0% on the basics (Everyday and Real)">98.6%</td>
+      <td class="centro bien"><a href="#corrientes">320/320</a></td>
+      <td class="centro media"><a href="#reales" title="3244 of 3245 pages from real PDFs, drawn the way the mature readers do">100.0%</a></td>
+      <td class="centro bien"><a href="#rendimiento">16/16</a></td>
+      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, opening and zooming ordinary and giant documents">95%</a></td>
+      <td class="centro media" title="Average closeness to the correct answer: draws 14 of the 14 pages that have one correctly; the rest are worth zero">98%</td>
+      <td class="centro bien"><a href="#estabilidad">127/127</a></td>
+      <td class="centro bien"><a href="#conformidad">99/99</a></td>
+    </tr><tr>
       <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/antooro/goPDF" target="_blank" rel="noopener" title="Engine's repository">goPDF 0.1.7</a> <a class="autor" href="https://github.com/antooro" target="_blank" rel="noopener">(antooro)</a></th>
       <td class="centro media" title="97.8% on average across the other five axes × 100.0% on the basics (Everyday and Real)">97.8%</td>
       <td class="centro bien"><a href="#corrientes">320/320</a></td>
@@ -207,16 +217,6 @@
       <td class="centro media" title="Average closeness to the correct answer: draws 14 of the 14 pages that have one correctly; the rest are worth zero">98%</td>
       <td class="centro bien"><a href="#estabilidad">123/127</a></td>
       <td class="centro bien"><a href="#conformidad">98/99</a></td>
-    </tr><tr>
-      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/aintoniodev/teseo" target="_blank" rel="noopener" title="Engine's repository">Teseo 0.1.0</a> <a class="autor" href="https://github.com/aintoniodev" target="_blank" rel="noopener">(aintoniodev)</a></th>
-      <td class="centro media" title="89.6% on average across the other five axes × 99.8% on the basics (Everyday and Real)">89.4%</td>
-      <td class="centro bien"><a href="#corrientes">320/320</a></td>
-      <td class="centro media"><a href="#reales" title="3229 of 3245 pages from real PDFs, drawn the way the mature readers do">99.5%</a></td>
-      <td class="centro bien"><a href="#rendimiento">15/16</a></td>
-      <td class="centro media"><a href="#interactividad" title="Smoothness when flipping pages, opening and zooming ordinary and giant documents">68%</a></td>
-      <td class="centro media" title="Average closeness to the correct answer: draws 13 of the 14 pages that have one correctly; the rest are worth zero">88%</td>
-      <td class="centro bien"><a href="#estabilidad">126/127</a></td>
-      <td class="centro bien"><a href="#conformidad">98/99</a></td>
     </tr></tbody>
     </table></div>
     <p class="meta">Each contender is a polygon with one axis per dimension (Everyday · Real · Performance · Interactivity · Fidelity · Stability · Conformance), each running from 0 at the center to 100 % of its total at the tip. The bigger the polygon, the better the engine; its shape gives away the weak spots. Click a name in the legend to hide it, or filter readers under “Readers”, at the top.</p>
@@ -227,7 +227,7 @@
         <button type="button" data-radar="todos" aria-pressed="false">Show all</button>
       </div>
     </div>
-    <div class="radar-uno-wrap"><div class="radar-uno"></div><ul class="radar-leg"><li class="radar-leg-it" data-radar-lector="gopdf" title="Click to show or hide on the chart"><button type="button" aria-pressed="true"><i></i>goPDF 0.1.7 <span>97.8%</span></button></li><li class="radar-leg-it" data-radar-lector="pelicanopdf" title="Click to show or hide on the chart"><button type="button" aria-pressed="true"><i></i>PelicanoPDF 0.1.0 <span>97.0%</span></button></li><li class="radar-leg-it" data-radar-lector="fiuuboom" title="Click to show or hide on the chart"><button type="button" aria-pressed="true"><i style="background:#c9a400"></i>Fiuu-Boom 0.3.0 <span>96.6%</span></button></li><li class="radar-leg-it" data-radar-lector="h1st0ry" title="Click to show or hide on the chart"><button type="button" aria-pressed="true"><i></i>H1st0ry 0.1.5 <span>96.1%</span></button></li><li class="radar-leg-it" data-radar-lector="solstice" title="Click to show or hide on the chart"><button type="button" aria-pressed="true"><i style="background:#8a8a8a"></i>Solstice 0.3.0 <span>95.8%</span></button></li></ul></div>
+    <div class="radar-uno-wrap"><div class="radar-uno"></div><ul class="radar-leg"><li class="radar-leg-it" data-radar-lector="teseo" title="Click to show or hide on the chart"><button type="button" aria-pressed="true"><i></i>Teseo 0.1.0 <span>98.6%</span></button></li><li class="radar-leg-it" data-radar-lector="gopdf" title="Click to show or hide on the chart"><button type="button" aria-pressed="true"><i></i>goPDF 0.1.7 <span>97.8%</span></button></li><li class="radar-leg-it" data-radar-lector="pelicanopdf" title="Click to show or hide on the chart"><button type="button" aria-pressed="true"><i style="background:#c9a400"></i>PelicanoPDF 0.1.0 <span>97.0%</span></button></li><li class="radar-leg-it" data-radar-lector="fiuuboom" title="Click to show or hide on the chart"><button type="button" aria-pressed="true"><i></i>Fiuu-Boom 0.3.0 <span>96.6%</span></button></li><li class="radar-leg-it" data-radar-lector="h1st0ry" title="Click to show or hide on the chart"><button type="button" aria-pressed="true"><i style="background:#8a8a8a"></i>H1st0ry 0.1.5 <span>96.1%</span></button></li></ul></div>
     <ul class="leyenda">
       <li><span class="bien" style="padding:0 .3em">N/M</span> tests passed on that axis (more is better) · <span class="lim">—</span> not measured on that axis</li>
       <li><strong>Fidelity</strong>: closeness to the correct answer, in percent; anything not drawn or drawn wrong is worth zero</li>

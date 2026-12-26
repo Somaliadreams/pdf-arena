@@ -121,8 +121,8 @@ window.ARENA_INTERACTIVIDAD = {
   },
   {
    "id": "laminapdf",
-   "nombre": "LaminaPDF 0.5.0",
-   "nota": "",
+   "nombre": "LeyendaPDF 0.8.3",
+   "nota": "motor propio en C++20; antes, LaminaPDF",
    "autor": "NachE",
    "emoji": null
   },
@@ -849,24 +849,24 @@ window.ARENA_INTERACTIVIDAD = {
    "dibujo": {}
   },
   "laminapdf": {
-   "inter": 0.8715,
+   "inter": 0.8963,
    "ms": {
-    "pasar": 1.79,
-    "abrir": 4.32,
-    "ampliar": 9.6,
-    "scroll": 1.07,
-    "salto": 2.73,
-    "zoom": 7.3,
-    "gigante": 3119.64
+    "pasar": 2.17,
+    "abrir": 5.74,
+    "ampliar": 12.53,
+    "scroll": 1.82,
+    "salto": 4.29,
+    "zoom": 12.96,
+    "gigante": 1078.47
    },
    "p90": {
-    "pasar": 7.29,
-    "abrir": 14.15,
-    "ampliar": 24.16
+    "pasar": 7.88,
+    "abrir": 14.96,
+    "ampliar": 30.17
    },
    "malas": {
     "pasar": [
-     4,
+     0,
      575
     ],
     "abrir": [
@@ -874,21 +874,21 @@ window.ARENA_INTERACTIVIDAD = {
      57
     ],
     "ampliar": [
-     1,
+     0,
      60
     ]
    },
    "notas": {
-    "pasar": 0.9314,
-    "abrir": 0.8969,
-    "ampliar": 0.8075,
+    "pasar": 0.9758,
+    "abrir": 0.8916,
+    "ampliar": 0.7995,
     "scroll": 1.0,
     "salto": 1.0,
     "zoom": 1.0,
-    "gigante": 0.4014
+    "gigante": 0.6729
    },
-   "abrir": 3.88,
-   "zoom1000": 2.68,
+   "abrir": 40.04,
+   "zoom1000": 4.29,
    "estados": {
     "scroll": "ok",
     "zoom": "ok",

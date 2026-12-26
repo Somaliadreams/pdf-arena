@@ -128,7 +128,7 @@ window.ARENA_INTERACTIVIDAD = {
   },
   {
    "id": "kret-pdf-engine",
-   "nombre": "kret-pdf-engine 0.1.0 (arena-5f0974a)",
+   "nombre": "kret-pdf-engine 0.1.0 (arena-d2bdff5)",
    "nota": "",
    "autor": "no0bie",
    "emoji": null
@@ -897,56 +897,52 @@ window.ARENA_INTERACTIVIDAD = {
    "dibujo": {}
   },
   "kret-pdf-engine": {
-   "inter": 0.3431,
+   "inter": 0.5304,
    "ms": {
-    "pasar": 15.38,
-    "abrir": 9.23,
-    "ampliar": 57.8,
-    "scroll": 4.9,
-    "salto": 7.61,
-    "zoom": 36.27,
-    "gigante": 560.2
+    "pasar": 7.06,
+    "abrir": 9.46,
+    "ampliar": 28.57,
+    "scroll": 2.55,
+    "salto": 5.96,
+    "zoom": 11.99,
+    "gigante": 305.77
    },
    "p90": {
-    "pasar": 88.64,
-    "abrir": 48.17,
-    "ampliar": 466.41
+    "pasar": 27.23,
+    "abrir": 27.78,
+    "ampliar": 93.51
    },
    "malas": {
     "pasar": [
-     152,
+     45,
      575
     ],
     "abrir": [
-     14,
+     9,
      57
     ],
     "ampliar": [
-     16,
+     6,
      60
     ]
    },
    "notas": {
-    "pasar": 0.2656,
-    "abrir": 0.3166,
-    "ampliar": 0.1728,
-    "scroll": 0.7216,
+    "pasar": 0.4561,
+    "abrir": 0.3764,
+    "ampliar": 0.309,
+    "scroll": 0.9245,
     "salto": 1.0,
-    "zoom": 0.7482,
-    "gigante": 0.0
+    "zoom": 1.0,
+    "gigante": 0.9951
    },
-   "abrir": 0.65,
-   "zoom1000": 7.6,
+   "abrir": 1.23,
+   "zoom1000": 5.17,
    "estados": {
     "scroll": "ok",
     "zoom": "ok",
     "gigante": "ok"
    },
-   "dibujo": {
-    "gigante": {
-     "motivo": "El glifo grande del cuadro testigo de texto no sale como el de la fuente incrustada (se aleja 46.6 de media): no usa la fuente del PDF"
-    }
-   }
+   "dibujo": {}
   },
   "boquitapdf": {
    "inter": 0.4724,

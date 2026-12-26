@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Pinta todas las secciones de la web, en los ocho idiomas, y se para si alguna falla o sale vacía.
 
-    python3 medir/test_web.py [--movil] [carpeta de la web]      (docs/ si no se da; --movil, solo lo de 390 px)
+    python3 medir/test_web.py [--movil] [--a-la-vez N] [carpeta de la web]      (docs/ si no se da; --movil, solo lo de
+    390 px; --a-la-vez, cuántos Chrome a la vez, 4 si no se dice)
 
 Con un Chrome sin ventana, sobre una copia temporal. Nace de un número vacío que dejó «Interactividad» sin abrirse
 durante un día. Prueba también la portada (la ficha de cada lector, el cara a cara, el orden y el filtro), la
@@ -15,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 DOCS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs")
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -203,9 +205,9 @@ document.querySelector('#m').addEventListener('load', async () => {
 
 
 def chrome(tmp, url, presupuesto=15000):
-    r = subprocess.run([CHROME, "--headless", "--disable-gpu", "--user-data-dir=" + os.path.join(tmp, "perfil"),
+    r = subprocess.run([CHROME, "--headless", "--disable-gpu", "--user-data-dir=" + tempfile.mkdtemp(dir=tmp),
                         "--allow-file-access-from-files", "--virtual-time-budget=%d" % presupuesto,
-                        "--dump-dom", url], capture_output=True, text=True, timeout=180)
+                        "--dump-dom", url], capture_output=True, text=True, timeout=400)
     m = re.search(r'<pre id="informe-prueba">(.*?)</pre>', r.stdout, re.S)
     if not m:
         return None
@@ -223,10 +225,16 @@ def contar(nombre, inf):
 
 
 def main():
+    a_la_vez = 4
+    if "--a-la-vez" in sys.argv:
+        i = sys.argv.index("--a-la-vez")
+        a_la_vez = int(sys.argv[i + 1])
+        del sys.argv[i:i + 2]
     solo_movil = "--movil" in sys.argv
     sys.argv = [a for a in sys.argv if a != "--movil"]
     docs = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else DOCS
-    mal = 0
+    # Cada prueba es un Chrome con su perfil, y no depende de las demás: van varias a la vez (--a-la-vez N).
+    pruebas = []
     with tempfile.TemporaryDirectory() as tmp:
         web = os.path.join(tmp, "docs")
         shutil.copytree(docs, web, ignore=shutil.ignore_patterns("img"))
@@ -240,7 +248,7 @@ def main():
             with open(pagina, "w", encoding="utf-8") as f:
                 f.write(html.replace("<head>", "<head>\n" + ERRORES, 1).replace("</body>", RECORRE + "</body>"))
             nombre = idioma or "es"
-            mal += contar(nombre, chrome(tmp, "file://" + pagina))
+            pruebas.append((nombre, "file://" + pagina))
             if idioma in ("", "zh"):
                 # Las páginas de sección (con la sección ya pintada para los buscadores).
                 for sec in sorted(os.listdir(os.path.join(web, idioma))):
@@ -251,16 +259,19 @@ def main():
                         h = f.read()
                     with open(sub, "w", encoding="utf-8") as f:
                         f.write(h.replace("<head>", "<head>\n" + ERRORES, 1).replace("</body>", RECORRE + "</body>"))
-                    mal += contar("%s/%s/" % (nombre, sec), chrome(tmp, "file://" + sub))
+                    pruebas.append(("%s/%s/" % (nombre, sec), "file://" + sub))
             if idioma in ("", "en") and len(ids) > 2:
                 # El último de la lista suele ser el recién llegado; el duelo, entre dos cualesquiera.
-                mal += contar(nombre + " ?lector=", chrome(tmp, "file://%s?lector=%s" % (pagina, ids[-1]), 5000))
-                mal += contar(nombre + " ?a=&b=", chrome(tmp, "file://%s?a=%s&b=%s#vs" % (pagina, ids[1], ids[3]), 5000))
+                pruebas.append((nombre + " ?lector=", "file://%s?lector=%s" % (pagina, ids[-1]), 5000))
+                pruebas.append((nombre + " ?a=&b=", "file://%s?a=%s&b=%s#vs" % (pagina, ids[1], ids[3]), 5000))
         for idioma in MOVIL:
             marco = os.path.join(tmp, "movil-%s.html" % (idioma or "es"))
             with open(marco, "w", encoding="utf-8") as f:
                 f.write(MOVIL_HTML % ("file://" + os.path.join(web, idioma, "index.html")))
-            mal += contar("%s a 390 px" % (idioma or "es"), chrome(tmp, "file://" + marco, 30000))
+            pruebas.append(("%s a 390 px" % (idioma or "es"), "file://" + marco, 30000))
+        with ThreadPoolExecutor(a_la_vez) as ex:
+            hechas = [(nombre, ex.submit(chrome, tmp, *resto)) for nombre, *resto in pruebas]
+            mal = sum(contar(nombre, h.result()) for nombre, h in hechas)
     sys.exit(1 if mal else 0)
 
 

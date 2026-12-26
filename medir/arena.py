@@ -2091,7 +2091,7 @@ def resumir(texto, n=158):
 def paginas(_args=None):
     """Una index.html por idioma (la raíz en español, el resto en su carpeta) desde la plantilla, con la portada ya
     pintada, y una por sección (docs/<idioma>/<sección>/); una 404.html por idioma, el sitemap, robots.txt,
-    i18n/idiomas.js y las cabeceras de Cloudflare (_headers)."""
+    i18n/idiomas.js, y las cabeceras y las rutas con función de Cloudflare (_headers y _routes.json)."""
     from string import Template
     plantilla = Template(open(os.path.join(MEDIR, 'plantilla_web.html'), encoding='utf-8').read())
     url = lambda k, sec='': WEB + PAGINAS[k]['carpeta'] + (f'{sec}/' if sec else '')
@@ -2169,8 +2169,12 @@ def paginas(_args=None):
         f.write(f'User-agent: *\nAllow: /\n\nSitemap: {WEB}sitemap.xml\n')
     with open(os.path.join(DOCS, '_headers'), 'w', encoding='utf-8') as f:
         f.write(CABECERAS)
+    # Las únicas páginas que pasan por functions/_middleware.js: las portadas, que son las que llevan ?lector= y ?a=&b=.
+    with open(os.path.join(DOCS, '_routes.json'), 'w', encoding='utf-8') as f:
+        json.dump({'version': 1, 'include': ['/' + v['carpeta'] for v in PAGINAS.values()], 'exclude': []}, f)
+        f.write('\n')
     print(f'docs/: {len(PAGINAS)} idiomas ({", ".join(PAGINAS)}), {len(pre)} con la portada pintada y {len(secciones)} '
-          'secciones cada uno; sus 404, sitemap.xml, robots.txt, idiomas.js y _headers')
+          'secciones cada uno; sus 404, sitemap.xml, robots.txt, idiomas.js, _headers y _routes.json')
 
 
 _REFS = {}

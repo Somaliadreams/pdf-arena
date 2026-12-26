@@ -6,7 +6,7 @@ name: Publicar la web
 on:
   push:
     branches: [main]
-    paths: ['docs/**', '.github/workflows/web.yml']
+    paths: ['docs/**', 'functions/**', 'medir/compartir/**', '.github/workflows/web.yml']
   workflow_dispatch:
 
 permissions:
@@ -34,11 +34,17 @@ jobs:
           node-version: 24
       # Se instala aparte, sin los secretos a la vista.
       - run: npm install --global --no-audit --no-fund "$WRANGLER"
+      # Las imágenes que salen al compartir un enlace. Si fallan, la web se publica igual, sin ellas, y la última
+      # comprobación deja la ejecución en rojo.
+      - name: Imágenes para compartir
+        id: imagenes
+        continue-on-error: true
+        run: |
+          (cd medir/compartir && npm ci --no-audit --no-fund && node imagenes.js ../../docs/og) || { rm -rf docs/og; exit 1; }
       - name: Publicar en Cloudflare Pages
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          # La primera vez crea el proyecto; las demás, esto falla porque ya existe.
-          wrangler pages project create pdf-arena --production-branch=main || true
-          wrangler pages deploy docs --project-name=pdf-arena --branch=main
+        run: wrangler pages deploy docs --project-name=pdf-arena --branch=main
+      - name: Comprobar lo que se comparte
+        run: node medir/compartir/comprobar.js https://pdf-arena.com docs/og

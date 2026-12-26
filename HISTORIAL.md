@@ -575,3 +575,13 @@ Los tres primeros los avisó el equipo de KriptaPDF (issues n.º 104, 105 y 106)
 - **Medidos en los 43 lectores** (semilla 590369198): 16 aguantan los quince. Los que más tumban son `jbig2_exporta_nada` (diez, entre ellos PDFium, pdf.js, PDFKit y Poppler) y `un_bloque` (nueve, entre ellos Teseo, goPDF y reader-core). `funciones_rangos` solo lo ve ASan (Fiuu-Boom), y `tinta_dominio` y `recortes_disjuntos` acaban en error limpio.
 - **La clasificación apenas se mueve** con las dos cosas (criterio y casos): Teseo pasa de 98,6 a 98,5 y goPDF, de 97,8 a 97,3; Quijote adelanta a lectorJavaPhpero, y ASSCII, a Thorpedf (de 1,5 a 0,5), que queda último.
 - **El rejuicio no se hace con el Mac cargado**: Parrocha, Sangría, ONLYOFFICE y COBOL PDF dejaron cosas sin pintar, o no llegaron a tiempo, con otra tarea en marcha. `internet.py rejuzgar` solo quita ya lo que falla por el criterio, y avisa de lo demás.
+
+## Imágenes para compartir (26-12-2026)
+
+Idea nacida del paso a Cloudflare: que al compartir la ficha de un lector o un duelo salga su imagen, y no la misma para todos.
+
+- **Hechas de antemano, no al vuelo**: el plan gratuito da muy poco cálculo por visita. Son 2.244 con 44 lectores (163 MB) y tardan un minuto y medio en cuatro núcleos lentos. No van al repo: las genera el propio flujo de publicación.
+- **La ficha va en los ocho idiomas**, porque sin el nombre de los ejes no se entiende. El duelo no lleva etiquetas, y bastan dos juegos, con coma y con punto decimal: en ocho idiomas serían 7.500.
+- **Llevan la fecha** porque X guarda la imagen y no se sabe cuándo la renueva: «puesto 1 de 44 · 26 dic 2026» sigue siendo cierto aunque luego baje (lo preguntó el usuario). La dirección lleva la huella de la imagen (`?v=`), para que un enlace nuevo no enseñe una vieja.
+- **`cuentaDuelo`** salió del cara a cara de `visor.js` para que la web y las imágenes cuenten lo mismo.
+- Tras publicar, `medir/compartir/comprobar.js` pide 30 enlaces como lo haría X y mira que cada uno traiga lo suyo.

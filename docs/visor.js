@@ -1247,6 +1247,29 @@ function datosPortada() {
   return PORTADA;
 }
 
+// La cuenta de un duelo: quién gana en cada eje (g: 1, a; 2, b; 0, nadie) y en cada monstruo (el que antes lo dibuja), y
+// el texto con el que se comparte. La usan el cara a cara y las imágenes para compartir (medir/compartir/imagenes.js).
+function cuentaDuelo(a, b) {
+  const { AX } = datosPortada();
+  const quien = (x, y) => (x > y ? 1 : x < y ? 2 : 0);
+  const ejes = AX.map(ax => { const va = a.ax[ax.k], vb = b.ax[ax.k]; return { ax, va, vb, g: quien(va ?? -1, vb ?? -1) }; });
+  const mons = SESIONES.map((s, i) => {
+    const ra = a.s[i], rb = b.s[i];
+    const ta = ra && ra.clase === 'ok' ? ra.pagina : null, tb = rb && rb.clase === 'ok' ? rb.pagina : null;
+    return { s, ra, rb, ta, tb, g: quien(-(ta ?? Infinity), -(tb ?? Infinity)) };
+  });
+  const n = (xs, g) => xs.filter(e => e.g === g).length;
+  const ea = n(ejes, 1), eb = n(ejes, 2), ma = n(mons, 1), mb = n(mons, 2);
+  // Por debajo de una décima, con dos decimales; si ni así se separan, empate.
+  const dif = Math.abs(a.m - b.m) * 100, tablas = dif < 0.005;
+  const pts = nf(dif, dif < 0.05 ? 2 : 1), gan = corto(a.m >= b.m ? a.n : b.n);
+  return {
+    ejes, mons,
+    veredicto: a.id === b.id ? t('vsEmpate') : tablas ? t('vsTablas', ea, eb, ma, mb) : t('vsVeredicto', gan, pts, ea, eb, ma, mb),
+    texto: a.id === b.id ? t('vsTextoMismo', a.n) : tablas ? t('vsTextoTablas', a.n, b.n, ea, eb, ma, mb) : t('vsTexto', a.n, b.n, gan, pts, ea, eb, ma, mb),
+  };
+}
+
 // La imagen de cada monstruo: su respuesta calculada, o, si no tiene, lo que dibuja un motor maduro.
 function imagenMonstruo(id) {
   const p = A.pruebas.find(x => x.id === id);
@@ -1723,29 +1746,18 @@ function montarPortada() {
   function pelea() {
     const a = byId(selA.value), b = byId(selB.value);
     const winA = a.m >= b.m;
-    const filasEje = AX.map(ax => { const va = a.ax[ax.k], vb = b.ax[ax.k]; return { ax, va, vb, g: va == null && vb == null ? 0 : (va ?? -1) > (vb ?? -1) ? 1 : (va ?? -1) < (vb ?? -1) ? 2 : 0 }; });
+    const { ejes: filasEje, mons, veredicto, texto } = cuentaDuelo(a, b);
     const luchador = (l, gana) => `<div class="fighter${gana ? ' win' : ''}">${radar(l, 220, { pad: 12, marcas: 1, col: gana ? 'var(--mag)' : 'var(--ink)' })}<span class="eje" aria-hidden="true"></span><span class="n">${esc(l.n)}</span><span class="s">${pc(l.m, 1)}</span><span class="small mute">${t('puesto', pos.get(l.id))}</span></div>`;
     const barra = (v, l, ax, lado, gana) => `<span class="b${lado}${gana ? ' w' : ''}" role="cell"><i style="--v:${(v || 0).toFixed(4)}"></i><span class="v">${v == null ? '—' : esc(ax.c(l))}</span></span>`;
     fight.innerHTML = luchador(a, winA) + `<div class="mid tug" role="table" aria-label="${esc(t('vsTabla', a.n, b.n))}">${filasEje.map((e, i) => `<div class="r" data-i="${i}" role="row">
         ${barra(e.va, a, e.ax, ' l', e.g === 1)}
         <span role="rowheader">${esc(e.ax.nc)}</span>
         ${barra(e.vb, b, e.ax, '', e.g === 2)}</div>`).join('')}</div>` + luchador(b, !winA);
-    let ma = 0, mb = 0;
-    $('#mons').innerHTML = SESIONES.map((s, i) => {
-      const ra = a.s[i], rb = b.s[i];
-      const ta = ra && ra.clase === 'ok' ? ra.pagina : null, tb = rb && rb.clase === 'ok' ? rb.pagina : null;
-      const g = ta == null && tb == null ? 0 : tb == null || (ta != null && ta < tb) ? 1 : ta == null || tb < ta ? 2 : 0;
-      if (g === 1) ma++;
-      if (g === 2) mb++;
+    $('#mons').innerHTML = mons.map(({ s, ra, rb, ta, tb, g }) => {
       const txt = (r, tt) => (tt != null ? fmtS(tt) : !r ? t('sinMedir') : r.clase === 'limite' ? t('limiteCorto') : 'N/A');
       return `<a class="mon" href="${anclaSes(s)}"><span class="t${g === 1 ? ' w' : ''}${ta == null ? ' x' : ''}">${txt(ra, ta)}</span><span>${esc(etiquetaSes(s))}</span><span class="t${g === 2 ? ' w' : ''}${tb == null ? ' x' : ''}">${txt(rb, tb)}</span></a>`;
     }).join('');
-    const ea = filasEje.filter(e => e.g === 1).length, eb = filasEje.filter(e => e.g === 2).length;
-    // Por debajo de una décima, con dos decimales; si ni así se separan, empate.
-    const dif = Math.abs(a.m - b.m) * 100;
-    const pts = nf(dif, dif < 0.05 ? 2 : 1), gan = corto(winA ? a.n : b.n), tablas = dif < 0.005;
-    $('#veredicto').textContent = a.id === b.id ? t('vsEmpate') : tablas ? t('vsTablas', ea, eb, ma, mb) : t('vsVeredicto', gan, pts, ea, eb, ma, mb);
-    const texto = a.id === b.id ? t('vsTextoMismo', a.n) : tablas ? t('vsTextoTablas', a.n, b.n, ea, eb, ma, mb) : t('vsTexto', a.n, b.n, gan, pts, ea, eb, ma, mb);
+    $('#veredicto').textContent = veredicto;
     const x = $('#vs-x');
     x.href = intentX(texto, enlaceDuelo(a, b));
     x.setAttribute('aria-label', `${t('compartirX')}: ${texto}`);

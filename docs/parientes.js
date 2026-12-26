@@ -118,7 +118,7 @@ window.ARENA_PARIENTES = {
     "de": "hayro",
     "tipo": "piezas",
     "que": "los decodificadores CCITT, JBIG2 y JPEG 2000; hasta la 1.0 era también su motor",
-    "prueba": "https://github.com/kudedev/centollo-pdf/blob/05a974f996f4118effc9bb7609dd68e93c8d43fa/Cargo.toml"
+    "prueba": "https://github.com/kudedev/centollo-pdf/blob/244cbf2f8e989597e94ea0280be5b4a8c7e5b269/Cargo.toml"
    }
   ],
   "tinta": [

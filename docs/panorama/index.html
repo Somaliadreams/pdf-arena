@@ -81,7 +81,7 @@
         <li><strong>Fidelidad</strong>: en las páginas con respuesta calculable, cómo de cerca de ella dibuja. Lo que no dibuja (error, cierre, falta de tiempo) o dibuja mal vale cero. Premia al que <em>acierta el dibujo</em>, no al que corre; muchos motores maduros aproximan estos monstruos y sacan nota baja.</li>
         <li><a href="#estabilidad"><strong>Estabilidad</strong></a>: qué pasa con PDFs <em>hostiles</em>, malformados a propósito. Cuenta en cuántos de 142 aguanta sin caerse, colgarse ni comerse la memoria.</li>
         <li><a href="#conformidad"><strong>Conformidad</strong></a>: cuántas features del ISO 32000 dibuja de verdad, con PDFs mínimos y válidos (de 99). Es la <em>amplitud</em>, lo que separa a un motor de 20 años de uno escrito en un día.</li>
-      </ul><p class="meta">En cifras: el que más, dibuja bien <strong>16</strong> de 16 pruebas; el más fiel acierta un <strong>99&nbsp;%</strong>; el más fluido saca un <strong>97&nbsp;%</strong> de interactividad; <strong>12</strong> lectores dibujan las 99 features; <strong>4</strong> aguantan los 142 casos hostiles. Ordenado por la <strong>Nota</strong>, que es la media de los otros cinco ejes multiplicada por lo básico (Corrientes y Reales); pulsa el nombre de una columna para ordenar por ella, o una cifra para ir a su tabla completa.</p></details>
+      </ul><p class="meta">En cifras: el que más, dibuja bien <strong>16</strong> de 16 pruebas; el más fiel acierta un <strong>99&nbsp;%</strong>; el más fluido saca un <strong>97&nbsp;%</strong> de interactividad; <strong>13</strong> lectores dibujan las 99 features; <strong>5</strong> aguantan los 142 casos hostiles. Ordenado por la <strong>Nota</strong>, que es la media de los otros cinco ejes multiplicada por lo básico (Corrientes y Reales); pulsa el nombre de una columna para ordenar por ella, o una cifra para ir a su tabla completa.</p></details>
     <div class="desliza"><table class="resumen panorama">
       <thead>
         <tr>
@@ -134,6 +134,16 @@
       <td class="centro bien"><a href="#rendimiento">16/16</a></td>
       <td class="centro media"><a href="#interactividad" title="Fluidez al pasar páginas, abrir y ampliar documentos normales y gigantes">87&nbsp;%</a></td>
       <td class="centro media" title="Cercanía media a la respuesta correcta: dibuja bien 14 de las 14 páginas que tienen una; las demás valen cero">99&nbsp;%</td>
+      <td class="centro bien"><a href="#estabilidad">142/142</a></td>
+      <td class="centro bien"><a href="#conformidad">99/99</a></td>
+    </tr><tr>
+      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/kudedev/centollo-pdf" target="_blank" rel="noopener" title="Repositorio del motor">centollo-pdf 1.7.0</a> <a class="autor" href="https://github.com/kudedev" target="_blank" rel="noopener">(kudedev)</a></th>
+      <td class="centro media" title="97,0&nbsp;% de media en los otros cinco ejes × 99,8&nbsp;% en lo básico (Corrientes y Reales)">96,8&nbsp;%</td>
+      <td class="centro bien"><a href="#corrientes">320/320</a></td>
+      <td class="centro media"><a href="#reales" title="3210 de 3224 páginas de PDFs reales, como las dibujan los lectores maduros">99,6&nbsp;%</a></td>
+      <td class="centro bien"><a href="#rendimiento">16/16</a></td>
+      <td class="centro media"><a href="#interactividad" title="Fluidez al pasar páginas, abrir y ampliar documentos normales y gigantes">87&nbsp;%</a></td>
+      <td class="centro media" title="Cercanía media a la respuesta correcta: dibuja bien 14 de las 14 páginas que tienen una; las demás valen cero">98&nbsp;%</td>
       <td class="centro bien"><a href="#estabilidad">142/142</a></td>
       <td class="centro bien"><a href="#conformidad">99/99</a></td>
     </tr><tr>
@@ -206,16 +216,6 @@
       <td class="centro media" title="Cercanía media a la respuesta correcta: dibuja bien 14 de las 14 páginas que tienen una; las demás valen cero">95&nbsp;%</td>
       <td class="centro bien"><a href="#estabilidad">137/142</a></td>
       <td class="centro bien"><a href="#conformidad">99/99</a></td>
-    </tr><tr>
-      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/devruso-php-caca/pdf-arena/tree/main/medir/adaptadores/churro" target="_blank" rel="noopener" title="Repositorio del motor">Churro (con chocolate) 2.2 (PHP 8.6.0)</a> <a class="autor" href="https://github.com/williamgds" target="_blank" rel="noopener">(williamgds)</a></th>
-      <td class="centro media" title="91,0&nbsp;% de media en los otros cinco ejes × 98,8&nbsp;% en lo básico (Corrientes y Reales)">89,9&nbsp;%</td>
-      <td class="centro bien"><a href="#corrientes">315/320</a></td>
-      <td class="centro media"><a href="#reales" title="3196 de 3224 páginas de PDFs reales, como las dibujan los lectores maduros">99&nbsp;%</a></td>
-      <td class="centro bien"><a href="#rendimiento">16/16</a></td>
-      <td class="centro media"><a href="#interactividad" title="Fluidez al pasar páginas, abrir y ampliar documentos normales y gigantes">62&nbsp;%</a></td>
-      <td class="centro media" title="Cercanía media a la respuesta correcta: dibuja bien 14 de las 14 páginas que tienen una; las demás valen cero">98&nbsp;%</td>
-      <td class="centro bien"><a href="#estabilidad">136/142</a></td>
-      <td class="centro bien"><a href="#conformidad">98/99</a></td>
     </tr></tbody>
     </table></div>
     <p class="meta">Cada contrincante es un polígono con un eje por dimensión (Corrientes · Reales · Rendimiento · Interactividad · Fidelidad · Estabilidad · Conformidad), cada uno de centro a vértice del 0 al 100 % de su total. Cuanto más grande el polígono, mejor el motor; su forma enseña los puntos flacos. Pulsa un nombre de la leyenda para ocultarlo, o filtra lectores en «Lectores», arriba.</p>
@@ -226,7 +226,7 @@
         <button type="button" data-radar="todos" aria-pressed="false">Ver todos</button>
       </div>
     </div>
-    <div class="radar-uno-wrap"><div class="radar-uno"></div><ul class="radar-leg"><li class="radar-leg-it" data-radar-lector="teseo" title="Pulsa para mostrar u ocultar en el gráfico"><button type="button" aria-pressed="true"><i></i>Teseo 0.1.0 <span>99,0&nbsp;%</span></button></li><li class="radar-leg-it" data-radar-lector="darkline" title="Pulsa para mostrar u ocultar en el gráfico"><button type="button" aria-pressed="true"><i></i>Darkline a8a2d7c <span>98,3&nbsp;%</span></button></li><li class="radar-leg-it" data-radar-lector="gopdf" title="Pulsa para mostrar u ocultar en el gráfico"><button type="button" aria-pressed="true"><i style="background:#c9a400"></i>goPDF 0.1.7 <span>97,3&nbsp;%</span></button></li><li class="radar-leg-it" data-radar-lector="pelicanopdf" title="Pulsa para mostrar u ocultar en el gráfico"><button type="button" aria-pressed="true"><i></i>PelicanoPDF 0.1.0 <span>97,0&nbsp;%</span></button></li><li class="radar-leg-it" data-radar-lector="fiuuboom" title="Pulsa para mostrar u ocultar en el gráfico"><button type="button" aria-pressed="true"><i style="background:#8a8a8a"></i>Fiuu-Boom 0.3.0 <span>96,4&nbsp;%</span></button></li></ul></div>
+    <div class="radar-uno-wrap"><div class="radar-uno"></div><ul class="radar-leg"><li class="radar-leg-it" data-radar-lector="teseo" title="Pulsa para mostrar u ocultar en el gráfico"><button type="button" aria-pressed="true"><i></i>Teseo 0.1.0 <span>99,0&nbsp;%</span></button></li><li class="radar-leg-it" data-radar-lector="darkline" title="Pulsa para mostrar u ocultar en el gráfico"><button type="button" aria-pressed="true"><i></i>Darkline a8a2d7c <span>98,3&nbsp;%</span></button></li><li class="radar-leg-it" data-radar-lector="gopdf" title="Pulsa para mostrar u ocultar en el gráfico"><button type="button" aria-pressed="true"><i style="background:#c9a400"></i>goPDF 0.1.7 <span>97,3&nbsp;%</span></button></li><li class="radar-leg-it" data-radar-lector="pelicanopdf" title="Pulsa para mostrar u ocultar en el gráfico"><button type="button" aria-pressed="true"><i></i>PelicanoPDF 0.1.0 <span>97,0&nbsp;%</span></button></li><li class="radar-leg-it" data-radar-lector="centollo" title="Pulsa para mostrar u ocultar en el gráfico"><button type="button" aria-pressed="true"><i style="background:#8a8a8a"></i>centollo-pdf 1.7.0 <span>96,8&nbsp;%</span></button></li></ul></div>
     <ul class="leyenda">
       <li><span class="bien" style="padding:0 .3em">N/M</span> pruebas superadas de ese eje (más es mejor) · <span class="lim">—</span> ese eje no lo mide</li>
       <li><strong>Fidelidad</strong>: porcentaje de cercanía a la respuesta correcta; lo que no dibuja o dibuja mal vale cero</li>

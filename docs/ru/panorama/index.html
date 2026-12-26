@@ -82,7 +82,7 @@
         <li><strong>Точность</strong>: на страницах с вычислимым ответом — насколько близко к нему рисунок. Всё, что не нарисовано (ошибка, падение, нехватка времени) или нарисовано неверно, даёт ноль. Награждает того, кто <em>рисует верно</em>, а не того, кто быстрее всех; многие зрелые движки аппроксимируют этих монстров и получают низкий балл.</li>
         <li><a href="#estabilidad"><strong>Стабильность</strong></a>: что происходит с <em>враждебными</em> PDF, сломанными нарочно. Считает, сколько из 142 читалка переживает, не падая, не зависая и не пожирая всю память.</li>
         <li><a href="#conformidad"><strong>Соответствие</strong></a>: сколько возможностей ISO 32000 читалка действительно рисует, на крошечных валидных PDF (из 99). Это <em>широта</em> — то, что отличает 20-летний движок от написанного за выходные.</li>
-      </ul><p class="meta">В цифрах: чемпион рисует верно <strong>16</strong> из 16 тестов; самая точная набирает <strong>99&nbsp;%</strong>; самая плавная получает <strong>97&nbsp;%</strong> за интерактивность; <strong>12</strong> читалок рисуют все 99 возможностей; <strong>4</strong> переживают все 142 враждебных случаев. Отсортировано по <strong>Оценке</strong>: среднее остальных пяти осей, умноженное на основы (Обычные и Настоящие); нажмите имя столбца, чтобы сортировать по нему, или число, чтобы перейти к его полной таблице.</p></details>
+      </ul><p class="meta">В цифрах: чемпион рисует верно <strong>16</strong> из 16 тестов; самая точная набирает <strong>99&nbsp;%</strong>; самая плавная получает <strong>97&nbsp;%</strong> за интерактивность; <strong>13</strong> читалок рисуют все 99 возможностей; <strong>5</strong> переживают все 142 враждебных случаев. Отсортировано по <strong>Оценке</strong>: среднее остальных пяти осей, умноженное на основы (Обычные и Настоящие); нажмите имя столбца, чтобы сортировать по нему, или число, чтобы перейти к его полной таблице.</p></details>
     <div class="desliza"><table class="resumen panorama">
       <thead>
         <tr>
@@ -135,6 +135,16 @@
       <td class="centro bien"><a href="#rendimiento">16/16</a></td>
       <td class="centro media"><a href="#interactividad" title="Плавность при листании, открытии и увеличении обычных и гигантских документов">87&nbsp;%</a></td>
       <td class="centro media" title="Средняя близость к правильному ответу: верно нарисовано страниц: 14 из 14, у которых он есть; остальные дают ноль">99&nbsp;%</td>
+      <td class="centro bien"><a href="#estabilidad">142/142</a></td>
+      <td class="centro bien"><a href="#conformidad">99/99</a></td>
+    </tr><tr>
+      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/kudedev/centollo-pdf" target="_blank" rel="noopener" title="Репозиторий движка">centollo-pdf 1.7.0</a> <a class="autor" href="https://github.com/kudedev" target="_blank" rel="noopener">(kudedev)</a></th>
+      <td class="centro media" title="97,0&nbsp;% в среднем по остальным пяти осям × 99,8&nbsp;% по основам (Обычные и Настоящие)">96,8&nbsp;%</td>
+      <td class="centro bien"><a href="#corrientes">320/320</a></td>
+      <td class="centro media"><a href="#reales" title="3210 из 3224 страниц настоящих PDF — так же, как их рисуют зрелые читалки">99,6&nbsp;%</a></td>
+      <td class="centro bien"><a href="#rendimiento">16/16</a></td>
+      <td class="centro media"><a href="#interactividad" title="Плавность при листании, открытии и увеличении обычных и гигантских документов">87&nbsp;%</a></td>
+      <td class="centro media" title="Средняя близость к правильному ответу: верно нарисовано страниц: 14 из 14, у которых он есть; остальные дают ноль">98&nbsp;%</td>
       <td class="centro bien"><a href="#estabilidad">142/142</a></td>
       <td class="centro bien"><a href="#conformidad">99/99</a></td>
     </tr><tr>
@@ -207,16 +217,6 @@
       <td class="centro media" title="Средняя близость к правильному ответу: верно нарисовано страниц: 14 из 14, у которых он есть; остальные дают ноль">95&nbsp;%</td>
       <td class="centro bien"><a href="#estabilidad">137/142</a></td>
       <td class="centro bien"><a href="#conformidad">99/99</a></td>
-    </tr><tr>
-      <th scope="row" class="izq lector fija"><a class="motor" href="https://github.com/devruso-php-caca/pdf-arena/tree/main/medir/adaptadores/churro" target="_blank" rel="noopener" title="Репозиторий движка">Churro (con chocolate) 2.2 (PHP 8.6.0)</a> <a class="autor" href="https://github.com/williamgds" target="_blank" rel="noopener">(williamgds)</a></th>
-      <td class="centro media" title="91,0&nbsp;% в среднем по остальным пяти осям × 98,8&nbsp;% по основам (Обычные и Настоящие)">89,9&nbsp;%</td>
-      <td class="centro bien"><a href="#corrientes">315/320</a></td>
-      <td class="centro media"><a href="#reales" title="3196 из 3224 страниц настоящих PDF — так же, как их рисуют зрелые читалки">99&nbsp;%</a></td>
-      <td class="centro bien"><a href="#rendimiento">16/16</a></td>
-      <td class="centro media"><a href="#interactividad" title="Плавность при листании, открытии и увеличении обычных и гигантских документов">62&nbsp;%</a></td>
-      <td class="centro media" title="Средняя близость к правильному ответу: верно нарисовано страниц: 14 из 14, у которых он есть; остальные дают ноль">98&nbsp;%</td>
-      <td class="centro bien"><a href="#estabilidad">136/142</a></td>
-      <td class="centro bien"><a href="#conformidad">98/99</a></td>
     </tr></tbody>
     </table></div>
     <p class="meta">Каждый соперник — это многоугольник с одной осью на измерение (Обычные · Настоящие · Производительность · Интерактивность · Точность · Стабильность · Соответствие), каждая из которых идёт от 0 в центре до 100 % своего максимума на вершине. Чем больше многоугольник, тем лучше движок; по его форме видны слабые места. Нажмите имя в легенде, чтобы скрыть его, или отфильтруйте читалки в «Читалках» вверху.</p>
@@ -227,7 +227,7 @@
         <button type="button" data-radar="todos" aria-pressed="false">Показать все</button>
       </div>
     </div>
-    <div class="radar-uno-wrap"><div class="radar-uno"></div><ul class="radar-leg"><li class="radar-leg-it" data-radar-lector="teseo" title="Нажмите, чтобы показать или скрыть на диаграмме"><button type="button" aria-pressed="true"><i></i>Teseo 0.1.0 <span>99,0&nbsp;%</span></button></li><li class="radar-leg-it" data-radar-lector="darkline" title="Нажмите, чтобы показать или скрыть на диаграмме"><button type="button" aria-pressed="true"><i></i>Darkline a8a2d7c <span>98,3&nbsp;%</span></button></li><li class="radar-leg-it" data-radar-lector="gopdf" title="Нажмите, чтобы показать или скрыть на диаграмме"><button type="button" aria-pressed="true"><i style="background:#c9a400"></i>goPDF 0.1.7 <span>97,3&nbsp;%</span></button></li><li class="radar-leg-it" data-radar-lector="pelicanopdf" title="Нажмите, чтобы показать или скрыть на диаграмме"><button type="button" aria-pressed="true"><i></i>PelicanoPDF 0.1.0 <span>97,0&nbsp;%</span></button></li><li class="radar-leg-it" data-radar-lector="fiuuboom" title="Нажмите, чтобы показать или скрыть на диаграмме"><button type="button" aria-pressed="true"><i style="background:#8a8a8a"></i>Fiuu-Boom 0.3.0 <span>96,4&nbsp;%</span></button></li></ul></div>
+    <div class="radar-uno-wrap"><div class="radar-uno"></div><ul class="radar-leg"><li class="radar-leg-it" data-radar-lector="teseo" title="Нажмите, чтобы показать или скрыть на диаграмме"><button type="button" aria-pressed="true"><i></i>Teseo 0.1.0 <span>99,0&nbsp;%</span></button></li><li class="radar-leg-it" data-radar-lector="darkline" title="Нажмите, чтобы показать или скрыть на диаграмме"><button type="button" aria-pressed="true"><i></i>Darkline a8a2d7c <span>98,3&nbsp;%</span></button></li><li class="radar-leg-it" data-radar-lector="gopdf" title="Нажмите, чтобы показать или скрыть на диаграмме"><button type="button" aria-pressed="true"><i style="background:#c9a400"></i>goPDF 0.1.7 <span>97,3&nbsp;%</span></button></li><li class="radar-leg-it" data-radar-lector="pelicanopdf" title="Нажмите, чтобы показать или скрыть на диаграмме"><button type="button" aria-pressed="true"><i></i>PelicanoPDF 0.1.0 <span>97,0&nbsp;%</span></button></li><li class="radar-leg-it" data-radar-lector="centollo" title="Нажмите, чтобы показать или скрыть на диаграмме"><button type="button" aria-pressed="true"><i style="background:#8a8a8a"></i>centollo-pdf 1.7.0 <span>96,8&nbsp;%</span></button></li></ul></div>
     <ul class="leyenda">
       <li><span class="bien" style="padding:0 .3em">N/M</span> тестов пройдено по этой оси (больше — лучше) · <span class="lim">—</span> по этой оси не измеряется</li>
       <li><strong>Точность</strong>: близость к правильному ответу, в процентах; ненарисованное или нарисованное неверно даёт ноль</li>

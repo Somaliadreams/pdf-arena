@@ -96,8 +96,10 @@ DARKLINE_COMMIT = '64817acae1bfa42772c6aabe83eb4190c5f1eb6a'
 
 # Centollo PDF incluye su propio adaptador de la arena.
 CENTOLLO_COMMIT = '05a974f996f4118effc9bb7609dd68e93c8d43fa'
-# Commit de Teseo que se compila (ver compilar); su binario `teseo` ya es el adaptador.
-TESEO_COMMIT = '3e96b466704d2cec63f74f3c5300fd9dcfbc329b'
+# Commit de Teseo que se compila y el Blood oficial con el que se compila (ver compilar); su binario `teseo` ya es el adaptador.
+TESEO_COMMIT = '2ea5947052407ccdb801c12bf2e9dfac54d09a5f'
+TESEO_BLOOD = '0.0.19'
+TESEO_BLOOD_SHA256 = '7cbb55dae59d7224e2d1fb1c6a204a4d360105c258f7a8a0e463637ced922128'  # blood-0.0.19-macos-arm64.tar.gz
 # Etiqueta de tinta que se compila (ver compilar).
 TINTA_TAG = 'v0.4.0'
 # Etiqueta de goPDF que se compila (ver compilar), commit 913559a.
@@ -431,14 +433,6 @@ def compilar(_args):
             '--git', 'https://github.com/kudedev/centollo-pdf.git', '--rev', CENTOLLO_COMMIT,
             '--locked', '--force', '--root', dir_centollo, '--bin', 'centollo-arena', 'centollo-pdf']) + ' && ' +
             shlex.join(['cp', os.path.join(dir_centollo, 'bin', 'centollo-arena'), os.path.join(BIN, 'centollo')])]))
-        # Teseo: motor propio en Rust sin dependencias; su binario `teseo` ya es el adaptador.
-        dir_teseo = os.path.join(LECT, 'teseo')
-        trabajos.append(('teseo', ['sh', '-c', shlex.join([
-            'env', f'CARGO_HOME={os.path.join(LECT, "rust", "cargo")}',
-            f'RUSTC={os.path.join(os.path.dirname(cargo), "rustc")}', cargo, 'install',
-            '--git', 'https://github.com/aintoniodev/teseo.git', '--rev', TESEO_COMMIT,
-            '--locked', '--force', '--root', dir_teseo, '--bin', 'teseo', 'teseo']) + ' && ' +
-            shlex.join(['cp', os.path.join(dir_teseo, 'bin', 'teseo'), os.path.join(BIN, 'teseo')])]))
         # Tinta: visor minimalista en Rust sobre MuPDF; su binario trae el modo arena (`tinta --arena`),
         # así que el adaptador es él mismo.
         dir_tinta = os.path.join(LECT, 'tinta')
@@ -511,6 +505,22 @@ def compilar(_args):
         ['git', 'clone', '-q', '--depth', '1', '--branch', FIUUBOOM_TAG, 'https://github.com/javieratomic/fiuu-boom.git',
          dir_fiuuboom],
         ['env', f'PYTHON={sys.executable}', 'sh', os.path.join(dir_fiuuboom, 'compila.sh'), os.path.join(BIN, 'fiuuboom')]])]))
+    # Teseo: motor propio en Blood, sin dependencias; su binario ya es el adaptador. Como Sangría, se compila con el Blood
+    # oficial de su versión (SHA-256 fijado) y el clang de Xcode, con la caché en su carpeta: nada sale de lectores/.
+    dir_teseo, blood_teseo = os.path.join(LECT, 'teseo'), os.path.join(LECT, 'blood', TESEO_BLOOD)
+    tar_teseo = f'blood-{TESEO_BLOOD}-macos-arm64.tar.gz'
+    trabajos.append(('teseo', ['sh', '-ec', f'''
+        if [ ! -x {shlex.quote(blood_teseo)}/blood ]; then
+            mkdir -p {shlex.quote(blood_teseo)}/casa && cd {shlex.quote(blood_teseo)}
+            curl -fsSLO https://github.com/anomalyco/blood/releases/download/v{TESEO_BLOOD}/{tar_teseo}
+            echo "{TESEO_BLOOD_SHA256}  {tar_teseo}" | shasum -a 256 -c - >/dev/null
+            tar -xzf {tar_teseo} && rm {tar_teseo}
+        fi
+        rm -rf {shlex.quote(dir_teseo)}
+        git clone -q https://github.com/aintoniodev/teseo-blood.git {shlex.quote(dir_teseo)}/fuente
+        git -C {shlex.quote(dir_teseo)}/fuente checkout -q {TESEO_COMMIT}
+        HOME={shlex.quote(blood_teseo)}/casa BLOOD_TOOLCHAIN=local PATH={shlex.quote(blood_teseo)}:$PATH sh {shlex.quote(dir_teseo)}/fuente/teseo/build.sh {shlex.quote(dir_teseo)}/prog
+        cp {shlex.quote(dir_teseo)}/prog/teseo {shlex.quote(os.path.join(BIN, 'teseo'))}''']))
     # Sangría: motor propio en Blood, sin dependencias; su binario ya es el adaptador. Se compila con el Blood oficial (binario
     # de sus releases, SHA-256 fijado) dentro de lectores/blood, con su caché también ahí (HOME), y el clang de Xcode. No deja nada fuera de lectores/.
     dir_sangria, dir_blood = os.path.join(LECT, 'sangria'), os.path.join(LECT, 'blood', BLOOD_VERSION)
@@ -1113,7 +1123,7 @@ TEXTO_LECTORES = """\
 - **[Galgo](https://github.com/s-counago/galgo)**: motor propio en Rust, sin MuPDF ni PDFium y sin dependencias, que Cargo descarga y compila desde su repositorio, en la versión fijada en `medir/arena.py`. Descomprime cada flujo Deflate con todos los núcleos a la vez y dibuja por área cubierta, también con todos los núcleos.
 - **[Centollo PDF](https://github.com/kudedev/centollo-pdf)** 1.6.0 es un motor en Rust (Apache-2.0) con analizador, intérprete y rasterizador propios. En la arena se mide con el perfil predeterminado de CPU, con hasta 32 hilos. En trazados densos combina piezas finas, curvas y huecos. Si hay demasiados cruces para ordenarlos, cuenta las vueltas por franjas con memoria acotada. Evalúa con SIMD las funciones de tipo 4 compatibles y reduce las imágenes RGB grandes mientras las descomprime. Al leer un PDF dañado puede reconstruir el índice y conservar las partes legibles de los flujos. Compone la página como un grupo aislado de transparencia. Usa scan-inflate (Apache-2.0) y zlib-rs (Zlib) para Flate, brotli-decompressor (BSD-3-Clause o MIT) para Brotli y códecs de Hayro (MIT o Apache-2.0) para CCITT, JBIG2 y JPEG 2000. Las fuentes Chrom Serif, Chrom Symbol y Chrom Dingbats (BSD-3-Clause) sustituyen a Times-Roman, Symbol y ZapfDingbats cuando no están incrustadas. Cargo compila su adaptador `centollo-arena` desde el commit fijado en `medir/arena.py`.
 - **[Tinta](https://github.com/ivanheral/tinta)**: visor minimalista en Rust + egui, un solo ejecutable estático. Desde la v0.3.0 trae un motor propio (el crate `tinta-engine`, un rasterizador de cobertura en Rust puro) además de MuPDF: el motor dibuja primero y ya resuelve sombreados (hasta la malla type-5), imágenes, mezclas, transparencia y XObjects; lo que no sabe pintar (texto, imágenes en línea, filtros exóticos) recae en MuPDF, y en documentos de más de 10.000 páginas va solo el motor, porque el recorrido recursivo de páginas de MuPDF se desborda. Desde la v0.3.1 su motor dibuja en paralelo por bandas de filas. Cargo lo descarga y compila desde su repositorio, en la versión fijada en `medir/arena.py`; su binario trae el modo arena integrado (`tinta --arena`), sin adaptador aparte.
-- **[Teseo](https://github.com/aintoniodev/teseo)** (de [@aintonio_dev](https://x.com/aintonio_dev)): motor propio en Rust, código público (licencia MITNC-1.0: los permisos de la MIT para todos menos Anthropic y sus filiales), sin MuPDF ni PDFium y sin dependencias, que Cargo descarga y compila desde su repositorio, en el commit fijado en `medir/arena.py`; su binario `teseo` ya es el adaptador. Dibuja con todos los núcleos y, en macOS, reparte las rondas modulares de las funciones tipo 4 entre la CPU y la GPU (Metal, el del sistema); sin GPU, todo en la CPU, con el mismo dibujo.
+- **[Teseo](https://github.com/aintoniodev/teseo-blood)** (de [@aintonio_dev](https://x.com/aintonio_dev)): motor propio en [Blood](https://blood-lang.org/), código público (licencia MITNC-1.0: los permisos de la MIT para todos menos Anthropic y sus filiales), sin MuPDF ni PDFium y sin dependencias, que se compila desde su repositorio con el Blood oficial (binario comprobado por SHA-256), en el commit fijado en `medir/arena.py`; su binario `teseo` ya es el adaptador. Dibuja con todos los núcleos y, en macOS, reparte las rondas modulares de las funciones tipo 4 entre la CPU y la GPU (Metal, el del sistema); sin GPU, todo en la CPU, con el mismo dibujo.
 - **[goPDF](https://github.com/antooro/goPDF)**: motor propio en Go puro, sin cgo, sin MuPDF ni PDFium, con su propio analizador, Deflate y rasterizador por área cubierta (la única dependencia es `golang.org/x/image`, de los autores de Go, para leer fuentes). Se clona en la etiqueta fijada en `medir/arena.py` y se compila con `go build`; su orden `gopdf` ya es el adaptador. Descomprime los flujos Deflate grandes con todos los núcleos, dibuja por franjas con todos los núcleos y compila a código ARM64 las funciones PostScript (tipo 4) que se evalúan por píxel.
 - **[ZigZagPdf](https://github.com/Somaliadreams/ZigZagPdf)** (AGPL-3.0): motor propio en Zig 0.15.2, escrito desde la especificación, sin MuPDF ni PDFium y sin dependencias: analizador, Deflate (en paralelo para flujos enormes), intérprete, rasterizador por área, fuentes, imágenes, sombreados y transparencia. CMake lo descarga de su repositorio en la etiqueta fijada en su [adaptador](medir/adaptadores/zigzagpdf/README.md) y lo compila con Zig 0.15.2 (el del sistema o el binario oficial de ziglang.org, con su SHA-256 fijado). Dibuja con todos los núcleos. Compila las funciones PostScript (tipo 4) a un núcleo vectorial y, con un JIT propio, a código ARM64 (NEON); las cadenas modulares `(x, y) -> (y, (x + a·y² + c·y + k) mod d)` (`a` 0 o 1) las reconoce por su forma algebraica y las evalúa con aritmética entera, comprobada al compilar (si no cuadra, usa el núcleo general).
 - **[reader-core](https://github.com/caviri/reader-core)** ([demo web](https://caviri.github.io/reader-core/)): motor en Rust puro (AGPL-3.0, `#![forbid(unsafe_code)]`) sobre Hayro y Vello CPU multihilo, sin MuPDF ni PDFium. Cargo lo descarga y compila desde su repositorio en la etiqueta fijada en `medir/arena.py`; su binario `reader-core` ya es el adaptador. Descomprime flujos e imágenes Flate grandes por franjas y evalúa patrones recursivos y sombreados con todos los núcleos. Elige la manera de dibujar para cada elemento, no para la página entera, y lo pinta sobre lo que ya hay, dentro del recorte activo. Lleva dentro las fuentes DejaVu, con su licencia, para los caracteres que le faltan a la fuente del documento, y los CMap Adobe-KR (BSD). Si el PDF nombra una fuente que no trae, usa la del sistema que se llame igual.

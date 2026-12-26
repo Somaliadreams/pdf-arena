@@ -544,7 +544,7 @@
   datos: {
     antepasados: { 'blood-pdf': "Blood 的 pkg/pdf" },
     parientes: {
-      'pelicanopdf:h1st0ry': "从 H1st0ry PDF 0.1.6 出发：除图像绘制外，整个引擎都是它的",
+      'pelicanopdf:h1st0ry': "从 H1st0ry PDF 0.1.6 出发：几乎整个引擎都是它的；改动在图像绘制、文字和 JPEG 的分配以及 TrueType 指令",
       'sumatrapdf:mupdf': "自带改动的 MuPDF 1.27",
       'sioyek:mupdf': "MuPDF 1.20.0",
       'puntillista:kriptapdf': "它的 53b5cea 版，密集路径的覆盖计算另写一套",
@@ -628,7 +628,7 @@
       tinta: 'Rust 极简阅读器，自研引擎加 MuPDF',
       teseo: 'Blood 自研引擎，零依赖',
       h1st0ry: 'Rust 自研引擎，零依赖',
-      pelicanopdf: "衍生自 H1st0ry，Rust 编写；图像逐行绘制",
+      pelicanopdf: "衍生自 H1st0ry，Rust 编写；图像逐行、文字分块绘制",
       cobolpdf: "COBOL 自研引擎",
       bloodpdf: "Blood 自研引擎",
       lectorjavaphpero: "自研引擎，一人一半：PHP 读 PDF，Java 来画",
@@ -693,7 +693,7 @@
         '- **[Colibrí](https://github.com/albumon/colibri-pdf)**：Rust 自研引擎（MIT），不用 MuPDF 也不用 PDFium，零依赖，由 `medir/arena.py` 在锁定的提交上克隆并用 Cargo 编译；它的程序 `colibri-arena` 本身就是适配器。它把 4 型函数编译成寄存器代码，一次计算 64 个点，把渐变和繁重的页面分给所有核心，单页超过 42 秒或 16 GB 就报错放弃。内含 PDFium 附带的 Foxit 替代字体（BSD）以及 pdf.js 的 CMYK 转 RGB 近似算法（Apache-2.0）。',
         '- **[Fiuu-Boom](https://github.com/javieratomic/fiuu-boom)** （作者 [javieratomic](https://github.com/javieratomic)）：自研引擎，用 AS/400 的语言 RPG IV 写成（MIT），不用 MuPDF 也不用 PDFium，无任何依赖。macOS 上没有 RPG 编译器，所以仓库自带一个：`rpgc.py` 把自由格式 RPG IV 的一个子集翻译成 C，再由 clang 编译。按 `medir/arena.py` 里锁定的标签克隆，它的二进制文件本身就是适配器。解压、解释和绘制都用上全部核心，不用 JIT。遇到轮数很多的 PostScript 函数（Enigma），Mac 的 GPU 会来帮忙，由 RPG 直接调用 Metal：各线程从页面开头算起，GPU 从末尾算起，用的是同样精确的整数运算；没有 GPU、GPU 出错或太慢时，由处理器算完，结果一样。它的快速路径（巨大的内容流、连环裁剪、成堆的点、嵌套平铺、重复的组、带重复步骤的 PostScript 函数和取模轮次）会根据 PDF 里的内容检查条件，不满足就走通用路径。任意形状的裁剪会被推迟：先不带裁剪地画里面的内容，等撤掉裁剪时再把它的蒙版混合一次。一页超过 35 秒时钟时间且 15 秒 CPU 时间就报错放弃。内含 Adobe 的 CMap 和字形列表（BSD-3-Clause）、fontTools 的 CFF 标准名称（MIT）、pdf.js 的 Symbol 和 ZapfDingbats 编码（Apache-2.0），以及 Brotli 字典（RFC 7932；MIT）。',
         '- **[H1st0ry PDF](https://github.com/felipe9962/h1st0ry-pdf)**（MIT 或 Apache-2.0）：Rust 自研引擎，照着规范从头写起，不用 MuPDF 也不用 PDFium，零依赖（只用标准库）：解析器、Deflate、解释器、字体（Type 1、CFF、TrueType、Type 3）、图像（JPEG、JPEG 2000、JBIG2、CCITT）、颜色、底纹、透明度，以及按覆盖面积计算的光栅化器。Cargo 从它的仓库下载 `medir/arena.py` 里锁定的标签并编译；它的二进制 `h1st0ry` 本身就是适配器。绘制时用上所有核心：大块内容一边绘制一边分块读取，不管是一个流还是几千个流、压缩与否，放在表单里也一样；页面则按条带分工。远小于一个像素的东西（线条、字形、图案）按墨量积分，在一层或多层裁剪之下也一样；细线条里的每条线只算一次，哪怕路径把它重复了很多遍。两个图形共用的边，各自画在像素中属于自己的那一部分。PostScript 函数（类型 4）编译成向量内核（ARM64 上用 NEON，x86-64 上用 AVX2）。绘制时它会统计有多少条不同的边落在同一批像素里，如果很多，就按 4 × 4 重画一遍再缩小，除非第一遍统计的工作量（不看时钟）表明代价太高；作为保险，两遍合计超过 40 秒就用第一遍。连续裁剪要等到有东西画在里面时才计算，那时按每像素 8 × 8 个采样点一次解出整条链。未嵌入的 14 种标准字体用自带的 TeX Gyre 绘制；文档里没带的其他字体，若系统装有就用系统的。\n',
-        '- **[PelicanoPDF](https://github.com/byneur/pelicanopdf)**（MIT 或 Apache-2.0）：Rust 引擎，没有依赖，**衍生自 felipe9962 的 [H1st0ry PDF](https://github.com/felipe9962/h1st0ry-pdf) 0.1.6**：解析器、解释器、字体、编解码器和光栅化器都是人家的。改动在图像的绘制：摆正且没有蒙版的图像不再整张转换成浮点 RGBA，每条带只重采样自己要画的行，和上一行来自同一行样本时直接复用，不透明的部分不经混合直接复制。Cargo 按 `medir/arena.py` 固定的提交下载；它的 `pelicanopdf` 二进制本身就是适配器。',
+        '- **[PelicanoPDF](https://github.com/byneur/pelicanopdf)**（MIT 或 Apache-2.0）：Rust 引擎，没有依赖，**衍生自 felipe9962 的 [H1st0ry PDF](https://github.com/felipe9962/h1st0ry-pdf) 0.1.6**：解析器、解释器、字体、编解码器和光栅化器都是人家的。改动在图像的绘制：摆正且没有蒙版的图像不再整张转换成浮点 RGBA，每条带只重采样自己要画的行，和上一行来自同一行样本时直接复用，不透明的部分不经混合直接复制。此外，它把文字行拆成互不共享像素的小块来画，把 JPEG 分给多个线程，按需计算 CMYK 转换，并用自己的解释器执行由散笔画组成的中文字体的 TrueType 指令。Cargo 按 `medir/arena.py` 固定的提交下载；它的 `pelicanopdf` 二进制本身就是适配器。',
         "- **[COBOL PDF](https://github.com/ddmr2811/cobol-pdf)** （作者 ddmr2811）：COBOL 自研引擎（AGPL-3.0），不用 MuPDF、PDFium，也不用任何压缩、图像、字体或加密库。按 `medir/arena.py` 里固定的标签克隆；它的 `terceros/gnucobol.sh` 下载 GnuCOBOL 3.2 和 GMP 6.3.0，核对 SHA-256，并在自己的文件夹里编译。它的二进制 `cobolpdf` 本身就是适配器。重的页面用多个进程分给各个核心；很多兆字节的内容流也由几个进程一起解压和读取。重复间隔只有几个像素以下的图案用平均颜色填充，旋转过的图案取自放大的单元，重复很多次的小组只画一次，再缩小粘贴。连续裁剪而填充又盖满一切时，只画每次裁剪留在外面的部分。如果连续几页以同一个 Form 和同样的状态开头，就从上一页复制这个开头。自带自由字体（Liberation、URW、DejaVu 和 Droid Sans Fallback）以及 Adobe 的 CMap。\n",
         "- **[Sangría](https://github.com/Nsttt/sangria)**（作者 [Nsttt](https://github.com/Nsttt)）：用 [Blood](https://blood-lang.org) 写的自研引擎（MIT），不用 MuPDF 也不用 PDFium，零依赖。按 `medir/arena.py` 里锁定的标签克隆，用官方 Blood（SHA-256 锁定）编译；它的程序 `sangria` 本身就是适配器。解析器、并行 Deflate、字体、编解码器、精确覆盖率光栅化器和透明度都是自己写的。页面只解释一遍，再用所有核心分条绘制。较长的 PostScript（4 型）函数会编译成 ARM64 代码；如果整数轮数特别多，就把各点分给 GPU（Metal）和 CPU 核心；GPU 失败或太慢时，全由核心完成。它的快速路径（连续的点和多边形、连环裁剪、看不见的虚线带、平铺单元、嵌套的组、边解压边读取的巨大内容和图像）会检查数据的某个性质，不满足就走通用路径；`AUDIT.md` 说明了每条路径检查什么、近似到什么程度。没有嵌入字体的文字用 Mac 上同名的字体绘制，没有的话就用 PDFium 附带的 Foxit 字体（BSD），这些字体就内置在程序里；CMYK 则用一张从 PDFium 输出测得的颜色表。\n",
         '- **[Thorpedf](https://github.com/devruso-php-caca/pdf-arena/tree/main/medir/adaptadores/thorpedf)**（[imadp7](https://github.com/imadp7)）：自研 C11 引擎（MIT），不用 MuPDF 也不用 PDFium，只用 zlib。代码在 `medir/adaptadores/thorpedf/`。每类内容各有一个绘制器，按内容大小和页面开头出现的操作符来挑选。',
@@ -924,7 +924,7 @@
     },
 
     notasEst: {
-      pelicanopdf: "v0.1.0（PR 113）扛住了全部 142 个用例和模糊测试（150/150）。限制沿用它所基于的 H1st0ry 0.1.6：读一页超过 15 秒、再画超过 15 秒就停手，把画了多少交多少，并说明只完成了一半。",
+      pelicanopdf: "v0.2.0（PR #124）扛住了全部 142 个用例和模糊测试（150/150）。审查中发现并已验证：一个名字像散笔画中文字体、每个字由上千个部件组成且每个部件都带死循环程序的字体会让它卡死（新问题），因为步数上限按部件而不是按字计算（crates/h1-ttf/src/program.rs）。读一页超过 15 秒、再画超过 15 秒就停手，把画了多少交多少，并说明只完成了一半。",
       lectorjavaphpero: "扛住了 142 个用例中的 138 个和模糊测试（150/150）。审查中发现的问题：遇到 2^28 行却没有数据的 CCITT 图像会卡死（Xpdf 也是），遇到不导出任何符号的 JBIG2 字典会卡死（PDFium 和 Poppler 也是），遇到由三千万个“<<”组成的对象也会卡死（Poppler 和 Xpdf 也是）；遇到串联四层 RunLength 的对象流，或 2^24 列的预测器，会耗尽内存。最后这两种，成熟阅读器立刻就收手。在 ccitt_filas 和 jbig2_exporta_nada 上卡死。在 runlength_cuatro 和 objstm_predictor 上耗尽内存。",
       puntillista: "第 5 版（PR 100）内核就是 KriptaPDF，抗压能力也一样：142 个用例扛住 139 个，模糊测试 150/150。难倒它的还是那两个：resaltado_lista 和 bbox_repetida，内存超过 10 GB，因为重复列表的每次读取结果都保留到页面结束。在 bbox_nombre 上耗尽内存。",
       sangria: "v0.1.1（PR #76）扛住了全部 当时的 74 个用例和 fuzzing（150/150）。审查中发现、尚无专门用例：一串 3 型函数，每个的许多段都是下一个函数，它每次都完整加载，内存无上限地增长（res.blood）；自称边长 32,000 像素的 JPEG 2000 或渐进式 JPEG 会让它直接分配好多 GB，而不看实际有多少数据。",

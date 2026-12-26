@@ -861,6 +861,17 @@ def juzgar(ruta, pdf, semilla, pagina=1):
     return {'testigo': motivo} if motivo else {}
 
 
+# Lo que algún lector deja en la carpeta temporal del usuario para el proceso siguiente: kret guarda ahí sus programas de la GPU
+# ya compilados. Se borra antes de cada sesión, que tiene que valer como la primera.
+RESTOS = ['bp_metal_int_v*.metallib']
+
+
+def borrar_restos():
+    for patron in RESTOS:
+        for ruta in glob.glob(os.path.join(tempfile.gettempdir(), patron)):
+            os.remove(ruta)
+
+
 def sesion(lector, pdf, nombre, paginas, limite, carpeta):
     fichero = os.path.join(PDFS_DIR, f'singularidad_{pdf}.pdf')
     semilla = semilla_de(pdf)
@@ -869,6 +880,7 @@ def sesion(lector, pdf, nombre, paginas, limite, carpeta):
     if cmd is None:
         return None
     ctx = contexto(cmd) | {'ocupado': esperar_libre()}
+    borrar_restos()
     log = f'{prefijo}_{nombre}.log'
     with open(log, 'w') as ferr:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=ferr, cwd=MEDIR, start_new_session=True)

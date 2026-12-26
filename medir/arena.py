@@ -97,7 +97,7 @@ DARKLINE_COMMIT = '64817acae1bfa42772c6aabe83eb4190c5f1eb6a'
 # Centollo PDF incluye su propio adaptador de la arena.
 CENTOLLO_COMMIT = '05a974f996f4118effc9bb7609dd68e93c8d43fa'
 # Commit de Teseo que se compila y el Blood oficial con el que se compila (ver compilar); su binario `teseo` ya es el adaptador.
-TESEO_COMMIT = '2ea5947052407ccdb801c12bf2e9dfac54d09a5f'
+TESEO_COMMIT = 'bdffa87f2251fabeda78e452595adb5cc545353c'
 TESEO_BLOOD = '0.0.19'
 TESEO_BLOOD_SHA256 = '7cbb55dae59d7224e2d1fb1c6a204a4d360105c258f7a8a0e463637ced922128'  # blood-0.0.19-macos-arm64.tar.gz
 # Etiqueta de tinta que se compila (ver compilar).

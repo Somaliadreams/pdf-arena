@@ -927,7 +927,7 @@
       lectorjavaphpero: "扛住了 142 个用例中的 138 个和模糊测试（150/150）。审查中发现的问题：遇到 2^28 行却没有数据的 CCITT 图像会卡死（Xpdf 也是），遇到不导出任何符号的 JBIG2 字典会卡死（PDFium 和 Poppler 也是），遇到由三千万个“<<”组成的对象也会卡死（Poppler 和 Xpdf 也是）；遇到串联四层 RunLength 的对象流，或 2^24 列的预测器，会耗尽内存。最后这两种，成熟阅读器立刻就收手。在 ccitt_filas 和 jbig2_exporta_nada 上卡死。在 runlength_cuatro 和 objstm_predictor 上耗尽内存。",
       puntillista: "第 5 版（PR 100）内核就是 KriptaPDF，抗压能力也一样：142 个用例扛住 139 个，模糊测试 150/150。难倒它的还是那两个：resaltado_lista 和 bbox_repetida，内存超过 10 GB，因为重复列表的每次读取结果都保留到页面结束。在 bbox_nombre 上耗尽内存。",
       sangria: "v0.1.1（PR #76）扛住了全部 当时的 74 个用例和 fuzzing（150/150）。审查中发现、尚无专门用例：一串 3 型函数，每个的许多段都是下一个函数，它每次都完整加载，内存无上限地增长（res.blood）；自称边长 32,000 像素的 JPEG 2000 或渐进式 JPEG 会让它直接分配好多 GB，而不看实际有多少数据。",
-      teseo: "Blood 版（2ea5947，PR 116）扛住了 142 个用例中的 141 个和模糊测试（150/150）。审查中发现的问题：遇到整张图只用一个 Deflate 块、解压后无限膨胀的图像会耗尽内存。另外十三个放倒过其他阅读器的恶意 PDF，它连头发都没乱。就算某一页把它绊倒，它也只是报个错，继续活着。在 un_bloque 上耗尽内存。",
+      teseo: "Blood 版（bdffa87，PR 120）扛住了 142 个用例中的 141 个和模糊测试（150/150）。审查中发现的问题：遇到整张图只用一个 Deflate 块、解压后无限膨胀的图像会耗尽内存。另外十三个放倒过其他阅读器的恶意 PDF，它连头发都没乱。就算某一页把它绊倒，它也只是报个错，继续活着。在 un_bloque 上耗尽内存。",
       tinta: "v0.4.0 修好了 guion_q 和 clip_hondo。在专门针对它的 smask_recursiva 上崩溃（SIGABRT，栈溢出）：它到页面的资源里去找 SMask 组的资源，要是两边的 ExtGState 同名，就没完没了地重入。在 guion_lejano 上爆内存（整条线都切成短划，连页面外的部分也不放过），在 motas_colores 和 puntos_grosor（各一百万个点）上卡死。另外在 guion_absurdo 上耗尽内存。在 ccitt_filas 上耗尽内存。",
       asscii: "测试结果：扛住全部 当时的 74 个用例。分配器上限 512 MiB。审查时记录在案：pages.c 会改写 MuPDF 的内部结构（fwd_page_map、map_page_count）来遍历超过 8192 页的页面树，在 1.28.7 下没问题，换个版本就危险了。",
       pdfjs: "在 clip_hondo（20 万层嵌套裁剪）、guion_q（4 万个没有 Q 的 q，加上 10 万个数字的虚线模式）、contenidos_miles（由 30 万个流组成的 /Contents）和 diccionario_ancho（页面资源里有 40 万个名字）上卡死。解压炸弹它是踩着点扛过去的，只差几秒。fuzzing 149/150：卡死一次。另外在 capas_ciclo 上卡死。在 jbig2_exporta_nada 上卡死。在 un_bloque 上耗尽内存。",

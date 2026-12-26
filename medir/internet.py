@@ -8,7 +8,7 @@ semilla publicada, de CC-MAIN-2021-31-PDF-UNTRUNCATED: ocho millones de PDFs que
 Digital Corpora. Aquí no se elige nada a mano: ZIPS ficheros de la colección, POR_ZIP documentos de cada uno, y solo se
 descartan los de más de MAX_MB. Los PDFs son de sus autores: no van al repositorio ni se enseñan sus dibujos.
 
-  python3 medir/internet.py {elegir|bajar|consenso|medir|tabla|sospechas|excluir} [--lectores ...]
+  python3 medir/internet.py {elegir|bajar|consenso|medir|tabla|sospechas|excluir|rejuzgar} [--lectores ...]
 
 `bajar` los descarga a out/internet (cerca de 1 GB) y comprueba sus huellas. `consenso` los dibuja con los cuatro jueces de
 reales.py (MuPDF, PDFium, Poppler y PDFKit), decide qué páginas se juzgan (las que tres dibujan igual) y cronometra a los
@@ -444,6 +444,64 @@ def medir(args):
         print("%s  (%.0f s)" % (_fila(l, reg, c), time.time() - t0), flush=True)
 
 
+def rejuzgar(args):
+    """Para cuando el criterio de reales.py se endurece: quita del corpus lo que los jueces ya no dibujan igual, vuelve a
+    dibujar con cada lector lo que tenía bien y lo juzga otra vez. Los tiempos y los fallos de antes se quedan como estaban."""
+    c, jueces = corpus(), {p: _jueces(p) for p in ("acierto", *PRUEBAS)}
+    c["juzgadas"] = {i: k for i, ks in c["juzgadas"].items()
+                     if (k := [x for x in ks if reales.trio(jueces["acierto"], "%s|%d" % (i, x))])}
+    c["velocidad"] = {p: {q: v for q, v in d.items() if reales.trio(jueces[p], q)} for p, d in c["velocidad"].items()}
+    _escribir(c)
+    viejos = ultimos()
+
+    def por_criterio(l, q, dib, p):
+        """Si antes salió bien y hoy no se parece ni en los bloques, no es cosa del criterio (hay quien deja cosas sin pintar
+        si el Mac va cargado): se avisa y se queda como estaba."""
+        t = reales.trio(jueces[p], q, reales.FAMILIA.get(l))
+        if dib is not None and min(reales.distintos(dib, jueces[p][j][q]) for j in t) <= reales.UMBRAL:
+            return True
+        print("%-16s %s (%s): hoy no ha salido lo mismo que al medirlo" % (l, q, p), file=sys.stderr)
+        return False
+
+    for l in args.lectores:
+        r, cmd, t0 = viejos.get(l), arena.comando(l, "", "x", [1]), time.time()
+        if r is None or cmd is None or arena.contexto(cmd).get("binario") != r.get("binario") and not args.otra_huella:
+            print("%-16s sin medir, o con otro programa que el medido" % l, file=sys.stderr)
+            continue
+        fallos, malos, cuenta = {}, {}, collections.Counter()
+        with np.load(os.path.join(arena.ruta_medicion(l, r["carpeta"]), "mal.npz")) as f:
+            antes = dict(f)
+        for q, (_, dib) in acierto(l, c["juzgadas"]).items():
+            x = reales.juzgar(l, q, r["fallos"].get(q), dib, jueces["acierto"])
+            if x is None:
+                continue
+            if x != "bien" and q not in r["fallos"] and not por_criterio(l, q, dib, "acierto"):
+                x = "bien"
+            cuenta[x] += 1
+            if x != "bien":
+                fallos[q] = x
+            if x == "mal":
+                malos[q] = antes.get(q, dib)
+        mal = {}
+        for p, (_, lado) in PRUEBAS.items():
+            arena.LADO = lado       # el mismo para todos los hilos
+            with ThreadPoolExecutor(A_LA_VEZ) as ex:
+                hechas = list(ex.map(lambda s: (s[0], pasar(l, s[0], s[1], lado)[2]), c["sesiones"][p]))
+            dibujos = {"%s|%d" % (i, k): b for i, d in hechas for k, b in d.items()}
+            mal[p] = {q: x for q in c["velocidad"][p] if (x := r["mal"][p].get(q) or (
+                reales.juzgar(l, q, None, dibujos[q], jueces[p]) if q in dibujos else None)) not in ("bien", None)
+                      and (q in r["mal"][p] or por_criterio(l, q, dibujos[q], p))}
+        print("%-16s bien %d de %d -> %d de %d; con reloj, mal %s -> %s (%.0f s)" % (
+            l, r["cuenta"].get("bien", 0), r["juzgadas"], cuenta["bien"], sum(cuenta.values()),
+            [len(r["mal"][p]) for p in PRUEBAS], [len(mal[p]) for p in PRUEBAS], time.time() - t0), flush=True)
+        r = {**r, "fecha": datetime.datetime.now().isoformat(timespec="seconds"), "medido": r.get("medido", r["fecha"]),
+             "carpeta": arena.carpeta_nueva(l, "internet", r.get("binario")), "juzgadas": sum(cuenta.values()),
+             "cuenta": dict(cuenta), "fallos": fallos, "mal": mal}
+        np.savez_compressed(os.path.join(arena.ruta_medicion(l, r["carpeta"]), "mal.npz"), **malos)
+        with open(RESULTADOS, "a") as f:
+            f.write(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n")
+
+
 def ultimos():
     if not os.path.exists(RESULTADOS):
         return {}
@@ -474,7 +532,7 @@ def sospechas(_args):
     votos = []
     for q in sorted({q for m in malos.values() for q in m}):
         ls = [l for l in malos if q in malos[l]]
-        mejor = max(([b for b in ls if reales.distintos(malos[a][q], malos[b][q]) <= reales.UMBRAL] for a in ls), key=len)
+        mejor = max(([b for b in ls if reales.coinciden(malos[a][q], malos[b][q])] for a in ls), key=len)
         if len(mejor) >= 3:
             votos.append((len(mejor), q, mejor))
     for k, q, ls in sorted(votos, reverse=True):
@@ -498,9 +556,12 @@ def main():
     sub = ap.add_subparsers(dest="orden", required=True)
     for nombre, fn in (("elegir", elegir), ("bajar", bajar), ("consenso", consenso), ("tabla", tabla), ("sospechas", sospechas), ("excluir", excluir)):
         sub.add_parser(nombre).set_defaults(fn=fn)
-    m = sub.add_parser("medir")
-    m.add_argument("--lectores", nargs="+", default=[l for l in arena.LECTORES if l not in arena.SIN_MEDIR])
-    m.set_defaults(fn=medir)
+    for nombre, fn in (("medir", medir), ("rejuzgar", rejuzgar)):
+        m = sub.add_parser(nombre)
+        m.add_argument("--lectores", nargs="+", default=[l for l in arena.LECTORES if l not in arena.SIN_MEDIR])
+        m.set_defaults(fn=fn)
+    m.add_argument("--otra-huella", action="store_true",
+                   help="aunque la huella no sea la misma (si solo ha cambiado cómo se calcula)")
     args = ap.parse_args()
     args.fn(args)
 

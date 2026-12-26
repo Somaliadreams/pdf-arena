@@ -7,17 +7,20 @@ El corpus (unos 1.100 PDFs, Apache 2.0, en su mayoría de informes de fallos: es
 out/reales/pdfjs. Aquí sí hacen de juez otros motores, porque no hay forma de calcular la respuesta: MuPDF, PDFium,
 Poppler y PDFKit. Una página se juzga solo si tres de ellos coinciden, y a cada uno de los cuatro, y a los motores hechos
 con su código (FAMILIA), se le juzga con los otros tres. Dos dibujos coinciden si, en bloques de 8x8 píxeles, difieren
-más de 32 niveles en menos del 1 % de los bloques: el suavizado y las letras corridas un píxel no cuentan.
+más de 32 niveles en menos del 1 % de los bloques (el suavizado y las letras corridas un píxel no cuentan) y si, además,
+la mayor parte de lo que hay pintado sobre el fondo es lo mismo: en una hoja casi vacía, no dibujar nada también cabe en
+ese 1 %.
 
   - `bien`: como los maduros.             - `error`: no dibuja nada (error al abrir o al dibujar).
   - `mal`: dibuja otra cosa.              - `cierre`/`cuelgue`: muere por una señal o no acaba a tiempo.
   - `blanco`: deja la página en blanco.
 
-  python3 medir/reales.py {bajar|consenso|medir|tabla|web|sospechas} [--lectores ...]
+  python3 medir/reales.py {bajar|consenso|medir|rejuzgar|tabla|web|sospechas} [--lectores ...]
 
 `consenso` dibuja el corpus con los cuatro jueces (unos minutos) y escribe medir/reales_corpus.json, que dice qué páginas
 se juzgan. `sospechas` enseña las páginas en las que muchos motores independientes coinciden entre sí y no con los jueces:
-hay que mirarlas a ojo y, si los que fallan son los jueces, apuntarlas en EXCLUIDOS.
+hay que mirarlas a ojo y, si los que fallan son los jueces, apuntarlas en EXCLUIDOS. `rejuzgar` vuelve a juzgar lo ya
+dibujado, sin ejecutar ningún lector: para cuando cambia el criterio.
 """
 import argparse
 import collections
@@ -55,6 +58,7 @@ A_LA_VEZ = 5           # procesos a la vez: aquí no se compara la velocidad
 BLOQUE = 8
 NIVELES = 32           # un bloque es distinto si algún canal se va más de esto
 UMBRAL = 0.01          # y dos páginas, si lo son más de este tanto de sus bloques
+TINTA = 0.6            # o si lo que cambia pasa de este tanto de lo pintado sobre el fondo (los jueces entre sí, 0,07)
 JUECES = ("mupdf", "pdfium", "poppler", "pdfkit")
 # Motores hechos con el código de un juez: no se les juzga con él.
 FAMILIA = {"sumatrapdf": "mupdf", "sioyek": "mupdf", "quijote": "mupdf", "asscii": "mupdf",
@@ -69,15 +73,18 @@ EXCLUIDOS = {n: por for por, nombres in {
         "annotation-highlight-without-appearance annotation-ink-without-appearance annotation-line-without-appearance* "
         "annotation-square-circle-without-appearance annotation-squiggly-without-appearance "
         "annotation-strikeout-without-appearance annotation-underline-without-appearance bug1538111 bug1871353* "
-        "issue12504 issue14565 issue16021 issue17904 issue18768_stateful_spacing issue18768_word_spaces issue22124",
-    "gestión de color (CalRGB, CalGray, CMYK sin perfil): cada motor convierte a su manera":
-        "calrgb calgray freeculture",
-    "grosor de las líneas finas: engordarlas o no es una política de dibujo": "bug1743245 issue6127",
+        "annotation-tx issue12504 issue12750 issue14565 issue16021 issue17540 issue17904 issue18768_stateful_spacing issue18768_word_spaces issue22124",
+    "gestión de color (CalRGB, CalGray, ICCBased, CMYK sin perfil): cada motor convierte a su manera":
+        "calrgb calgray franz_2 freeculture",
+    "grosor de las líneas finas: engordarlas o no es una política de dibujo": "bug1743245 issue6127 issue14497",
     "rectángulos de ancho o alto cero: el consenso los pinta casi invisibles, contra ISO 32000-1 10.6.4 (1 px)": "issue4260_reduced",
     "contenido comprimido con /BrotliDecode, que no está en ISO 32000: ningún juez lo conoce y los cuatro la dejan en blanco": "issue22487",
     "páginas diminutas o ruidosas en las que el suavizado ya pasa del umbral":
         "issue5291 cidfont_cmap_overflow text_layer_kerning perf_images_inline perf_images_inline_raw",
-    "los jueces se equivocan, o el PDF está roto y cada uno lo arregla a su manera": "bug2082236 recursiveCompositGlyf jbig2_file_header",
+    "los jueces se equivocan, o el PDF está roto y cada uno lo arregla a su manera":
+        "bug2082236 recursiveCompositGlyf jbig2_file_header issue_cmap12 poppler-90-0-fuzzed",
+    "una nota con /F NoZoom: su sitio depende de a qué escala se crea el visor que está": "pr20043",
+    "Identity-H con una fuente sin incrustar: el glifo 1 es el que tenga la que se ponga en su lugar": "bug2099432_w*",
 }.items() for n in nombres.split()}
 
 
@@ -169,6 +176,31 @@ def distintos(a, b):
     return float((np.abs(a[:h, :w].astype(int) - b[:h, :w]).max(2) > NIVELES).mean())
 
 
+def tinta(a, b):
+    """Qué parte de lo pintado sobre el fondo de `b` es distinta (0, lo mismo; 1, nada en común o uno de los dos vacío), con
+    los bloques suavizados de 3 en 3 para que no cuente una letra corrida."""
+    h, w = min(a.shape[0], b.shape[0]), min(a.shape[1], b.shape[1])
+    colores, veces = np.unique(b.reshape(-1, 3).astype(int) @ (65536, 256, 1), return_counts=True)
+    fondo = int(colores[veces.argmax()])
+    fondo = np.array((fondo >> 16, fondo >> 8 & 255, fondo & 255))
+
+    def suave(x):
+        p = np.pad(x[:h, :w] - fondo, ((1, 1), (1, 1), (0, 0)), "edge")
+        return sum(p[i:i + h, j:j + w] for i in range(3) for j in range(3))
+
+    a, b = suave(a), suave(b)
+    todo = max(np.abs(a).sum(), np.abs(b).sum())
+    return float(np.abs(a - b).sum() / todo) if todo else 0.0
+
+
+def liso(b):
+    return int(np.ptp(b.astype(int), axis=(0, 1)).max()) <= 2
+
+
+def coinciden(a, b):
+    return distintos(a, b) <= UMBRAL and tinta(a, b) <= TINTA
+
+
 def pasar(lector, nombres):
     """Dibuja esos PDFs con el lector: {nombre: (clase, s, error, bloques)}, y guarda los bloques."""
     arena.LADO = LADO
@@ -190,11 +222,12 @@ def cargar_bloques(lector):
 
 def trio(jueces, nombre, sin=None):
     """Tres jueces (sin contar `sin`) que coincidan de dos en dos en esa página, o None."""
-    hay = [j for j in JUECES if j != sin and nombre in jueces[j]]
-    for c in itertools.combinations(hay, 3):
-        if all(distintos(jueces[a][nombre], jueces[b][nombre]) <= UMBRAL for a, b in itertools.combinations(c, 2)):
-            return c
-    return None
+    hechos = jueces.setdefault("trios", {})
+    if (nombre, sin) not in hechos:
+        hay = [j for j in JUECES if j != sin and nombre in jueces[j]]
+        hechos[nombre, sin] = next((c for c in itertools.combinations(hay, 3) if all(
+            coinciden(jueces[a][nombre], jueces[b][nombre]) for a, b in itertools.combinations(c, 2))), None)
+    return hechos[nombre, sin]
 
 
 def consenso(_args):
@@ -224,9 +257,9 @@ def juzgar(lector, nombre, clase, bloques, jueces):
         return clase
     if bloques is None:
         return "error"
-    if min(distintos(bloques, jueces[j][nombre]) for j in c) <= UMBRAL:
+    if any(coinciden(bloques, jueces[j][nombre]) for j in c):
         return "bien"
-    return "blanco" if bloques.std() < 1 <= jueces[c[0]][nombre].std() else "mal"
+    return "blanco" if liso(bloques) and not liso(jueces[c[0]][nombre]) else "mal"
 
 
 def cargar():
@@ -278,6 +311,34 @@ def medir(args):
                                                 time.time() - t0), flush=True)
 
 
+def rejuzgar(_args):
+    """Vuelve a decidir qué se juzga y las clases de todos los lectores con los dibujos ya guardados."""
+    with open(JUZGADAS) as f:
+        corpus = json.load(f)
+    jueces = {j: cargar_bloques(j) for j in JUECES}
+    corpus["paginas"] = {n: {**p, "jueces": list(c)} for n, p in corpus["paginas"].items()
+                         if not excluido(n) and (c := trio(jueces, n))}
+    corpus["total"] = sum(not excluido(n) for n in pdfs())
+    datos = cargar()
+    for l, r in datos.items():
+        bloques, cuenta, fallos = cargar_bloques(l), collections.Counter(), {}
+        for n in sorted(corpus["paginas"]):
+            antes = r["fallos"].get(n, ["bien"])
+            c = juzgar(l, n, antes[0] if antes[0] in ("cierre", "cuelgue") else None, bloques.get(n), jueces)
+            if c is None:
+                continue
+            cuenta[c] += 1
+            if c != "bien":
+                fallos[n] = [c, *antes[1:]]
+        print("%-16s bien %d de %d -> %d de %d" % (l, r["cuenta"].get("bien", 0), r["juzgadas"], cuenta["bien"], sum(cuenta.values())))
+        r.update(juzgadas=sum(cuenta.values()), cuenta=dict(cuenta), fallos=fallos)
+    with open(JUZGADAS, "w") as f:
+        json.dump(corpus, f, indent=0, sort_keys=True)
+        f.write("\n")
+    with open(RESULTADOS, "w") as f:
+        f.writelines(json.dumps(datos[k], ensure_ascii=False) + "\n" for k in sorted(datos))
+
+
 def sospechas(_args):
     """Páginas en las que los motores independientes que dibujan bien casi todo coinciden entre sí y no con los jueces."""
     datos = cargar()
@@ -286,7 +347,7 @@ def sospechas(_args):
     votos = []
     for n in sorted({n for l in libres for n in datos[l]["fallos"]}):
         malos = [l for l in libres if datos[l]["fallos"].get(n, [""])[0] == "mal" and n in libres[l]]
-        mejor = max(([b for b in malos if distintos(libres[a][n], libres[b][n]) <= UMBRAL] for a in malos),
+        mejor = max(([b for b in malos if coinciden(libres[a][n], libres[b][n])] for a in malos),
                     key=len, default=[])
         if len(mejor) >= 3:
             votos.append((len(mejor), n, mejor))
@@ -345,7 +406,8 @@ def web(_args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="orden", required=True)
-    for nombre, fn in (("bajar", bajar), ("consenso", consenso), ("tabla", tabla), ("web", web), ("sospechas", sospechas)):
+    for nombre, fn in (("bajar", bajar), ("consenso", consenso), ("tabla", tabla), ("web", web), ("sospechas", sospechas),
+                       ("rejuzgar", rejuzgar)):
         sub.add_parser(nombre).set_defaults(fn=fn)
     m = sub.add_parser("medir")
     m.add_argument("--lectores", nargs="+", default=[l for l in arena.LECTORES if l not in arena.SIN_MEDIR])

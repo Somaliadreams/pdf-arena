@@ -449,9 +449,9 @@ window.ARENA_INTERACTIVIDAD = {
    "dibujo": {}
   },
   "asscii": {
-   "inter": 0.0191,
+   "inter": 0.0178,
    "ms": {
-    "pasar": 1.32,
+    "pasar": 1.39,
     "abrir": 9.09,
     "ampliar": 49.45,
     "scroll": 3.28,
@@ -466,7 +466,7 @@ window.ARENA_INTERACTIVIDAD = {
    },
    "malas": {
     "pasar": [
-     557,
+     563,
      575
     ],
     "abrir": [
@@ -479,7 +479,7 @@ window.ARENA_INTERACTIVIDAD = {
     ]
    },
    "notas": {
-    "pasar": 0.0154,
+    "pasar": 0.0102,
     "abrir": 0.0498,
     "ampliar": 0.0113,
     "scroll": 0.0,
@@ -1765,9 +1765,9 @@ window.ARENA_INTERACTIVIDAD = {
    "dibujo": {}
   },
   "goodhartpdf": {
-   "inter": 0.313,
+   "inter": 0.3125,
    "ms": {
-    "pasar": 28.94,
+    "pasar": 29.0,
     "abrir": 48.08,
     "ampliar": 63.41,
     "scroll": 1.58,
@@ -1782,7 +1782,7 @@ window.ARENA_INTERACTIVIDAD = {
    },
    "malas": {
     "pasar": [
-     188,
+     190,
      575
     ],
     "abrir": [
@@ -1795,7 +1795,7 @@ window.ARENA_INTERACTIVIDAD = {
     ]
    },
    "notas": {
-    "pasar": 0.1996,
+    "pasar": 0.1979,
     "abrir": 0.1715,
     "ampliar": 0.1308,
     "scroll": 1.0,
@@ -2005,7 +2005,7 @@ window.ARENA_INTERACTIVIDAD = {
    "dibujo": {}
   },
   "thorpedf": {
-   "inter": 0.0708,
+   "inter": 0.0701,
    "ms": {
     "pasar": 0.06,
     "abrir": null,
@@ -2016,13 +2016,13 @@ window.ARENA_INTERACTIVIDAD = {
     "gigante": 756.99
    },
    "p90": {
-    "pasar": 0.35,
+    "pasar": 0.21,
     "abrir": null,
     "ampliar": 2589.21
    },
    "malas": {
     "pasar": [
-     563,
+     567,
      575
     ],
     "abrir": [
@@ -2035,7 +2035,7 @@ window.ARENA_INTERACTIVIDAD = {
     ]
    },
    "notas": {
-    "pasar": 0.0096,
+    "pasar": 0.007,
     "abrir": 0.0,
     "ampliar": 0.0,
     "scroll": 0.2132,
@@ -2057,9 +2057,9 @@ window.ARENA_INTERACTIVIDAD = {
    }
   },
   "bloodpdf": {
-   "inter": 0.1309,
+   "inter": 0.1301,
    "ms": {
-    "pasar": 27.11,
+    "pasar": 27.25,
     "abrir": 49.38,
     "ampliar": 294.47,
     "scroll": 18.11,
@@ -2068,13 +2068,13 @@ window.ARENA_INTERACTIVIDAD = {
     "gigante": 3315.68
    },
    "p90": {
-    "pasar": 563.24,
+    "pasar": 570.04,
     "abrir": 704.76,
     "ampliar": 5379.47
    },
    "malas": {
     "pasar": [
-     353,
+     358,
      575
     ],
     "abrir": [
@@ -2087,7 +2087,7 @@ window.ARENA_INTERACTIVIDAD = {
     ]
    },
    "notas": {
-    "pasar": 0.0953,
+    "pasar": 0.0922,
     "abrir": 0.0788,
     "ampliar": 0.017,
     "scroll": 0.3155,

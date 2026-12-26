@@ -156,6 +156,7 @@ def _disco(c, r, n=48):
 def contorno_trazo(pts, ancho, remate, union, cerrado=False, inglete=10.0):
     """Los polígonos (todos en el mismo sentido) cuya unión es el trazo de la polilínea."""
     pts = [np.asarray(p, float) for p in pts]
+    pts = [p for i, p in enumerate(pts) if i == 0 or np.hypot(*(p - pts[i - 1])) > 1e-9]     # un guion que cae en un vértice
     r, out, n = ancho / 2, [], len(pts)
     segs = [(pts[i], pts[(i + 1) % n]) for i in range(n if cerrado else n - 1)]
     dirs = [(b - a) / np.hypot(*(b - a)) for a, b in segs]
@@ -173,10 +174,12 @@ def contorno_trazo(pts, ancho, remate, union, cerrado=False, inglete=10.0):
         cruz, coseno = d1[0] * d2[1] - d1[1] * d2[0], float(np.dot(d1, d2))
         if abs(cruz) < 1e-9 and coseno > 0:
             continue
-        if union == 1:
-            out.append(_disco(p, r))
-            continue
         lado = -1 if cruz > 0 else 1              # el lado de fuera de la esquina
+        if union == 1:      # solo la porción de fuera, de borde a borde: el resto asomaría si el tramo acaba ahí (tabla 55)
+            g0, giro = math.atan2(d1[0] * lado, -d1[1] * lado), -lado * math.atan2(abs(cruz), coseno)
+            g = g0 + giro * np.linspace(0, 1, 2 + int(48 * abs(giro) / math.pi))
+            out.append([p, *(p + r * np.stack([np.cos(g), np.sin(g)], 1))])
+            continue
         n1, n2 = np.array([-d1[1], d1[0]]) * r * lado, np.array([-d2[1], d2[0]]) * r * lado
         mitad = math.sqrt(max(0.0, (1 + coseno) / 2))        # el seno de medio ángulo entre los segmentos
         if union == 0 and mitad > 0 and 1 / mitad <= inglete:
@@ -192,7 +195,7 @@ def partir_guiones(pts, guion, fase):
     if len(guion) % 2:
         guion = guion * 2
     i, queda = 0, fase
-    while queda >= guion[i]:
+    while queda >= guion[i] - 1e-9:         # el redondeo no puede dejar un guion de largo cero
         queda -= guion[i]
         i = (i + 1) % len(guion)
     falta, tramos, act = guion[i] - queda, [], [pts[0]] if i % 2 == 0 else None

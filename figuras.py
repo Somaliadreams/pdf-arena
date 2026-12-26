@@ -63,6 +63,18 @@ class _Escena(co.Escena):
         if pdf:
             self.usados |= {"/" + a for a in pdf.pluma.alias.values()} | pdf.nombres_figuras
 
+    def nombre(self):
+        """Al escribir hay más nombres usados que al calcular la respuesta: los de repuesto salen de otro azar, para que
+        `self.r` siga igual en los dos casos."""
+        def sortear(r):
+            return "/" + r.choice("ABCDEFGHJKLMNPQRSTUVXYZ") + r.choice("abcdefghkmnprstuvwxyz") + str(r.randrange(100))
+        n = sortear(self.r)
+        otro = random.Random(n)
+        while n in self.usados:
+            n = sortear(otro)
+        self.usados.add(n)
+        return n
+
     def rasgo(self, clave, sorteado, opciones):
         """Los rasgos no dependen de la semilla: si no, a un lector le podría tocar una ronda fácil y a otro una difícil."""
         return opciones[(self.turno + len(clave)) % len(opciones)]

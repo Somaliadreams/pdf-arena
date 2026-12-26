@@ -1704,6 +1704,228 @@ def marcas_abiertas(n=3000000):
     return ensamblar(o, 1)
 
 
+def jpx_niveles():
+    """JPEG 2000 de 3000 x 3000 cuyo COD dice cinco niveles, y cero el COC de la tesela para la primera componente: las tres se
+    mezclan (RCT) con un número de subbandas distinto (Anacleto)."""
+    seg = lambda marca, datos: marca + struct.pack(">H", 2 + len(datos)) + datos
+    x = b"\xff\x4f" + seg(b"\xff\x51", _siz(3000, 3000, 0, 0, 3000, 3000, ((7, 1, 1),) * 3))
+    x += seg(b"\xff\x52", bytes([0, 0, 0, 1, 1, 5, 4, 4, 0, 1])) + seg(b"\xff\x5c", bytes([0x40] + [0x48] * 16))
+    d = seg(b"\xff\x53", bytes([0, 0, 0, 4, 4, 0, 1])) + b"\xff\x93" + b"\0" * 4000
+    x += struct.pack(">HHHIBB", 0xff90, 10, 0, len(d) + 12, 0, 1) + d + b"\xff\xd9"
+    o = pagina_simple(b"q 500 0 0 500 0 0 cm /I Do Q", recursos=b"/XObject << /I 5 0 R >>")
+    o[5] = flujo(x, b"/Type /XObject /Subtype /Image /Width 3000 /Height 3000 /BitsPerComponent 8 /ColorSpace /DeviceRGB /Filter /JPXDecode ")
+    return ensamblar(o, 1)
+
+
+def bbox_nombre(n=100000):
+    """`bbox_repetida`, con un nombre al final de la lista: el arreglo de antes solo valía para las listas de números
+    (KriptaPDF)."""
+    o = pagina_simple(b"", recursos=b"/XObject << /X 5 0 R >>")
+    o[4] = flujo_flate(zlib.compress(b"0 0 1 rg 50 50 150 150 re f\n" + b"/X Do " * n, 9))
+    o[5] = flujo(b"", b"/Type /XObject /Subtype /Form /BBox 6 0 R /Resources << >> ")
+    o[6] = b"[0 0 1 1 " + b"0 " * 8100 + b"/X]"
+    return ensamblar(o, 1)
+
+
+def funciones_rangos():
+    """Un degradado de tipo 1 con tres funciones, las dos primeras de una salida y la tercera de cuatro: quien reserva sitio
+    para lo que da la primera escribe fuera con la última (Fiuu-Boom)."""
+    o = pagina_simple(b"/S0 sh", recursos=b"/Shading << /S0 << /ShadingType 1 /ColorSpace /DeviceRGB /Domain [0 1 0 1] "
+                                          b"/Function [5 0 R 5 0 R 6 0 R] >> >>")
+    o[5] = flujo(b"{pop}", b"/FunctionType 4 /Domain [0 1 0 1] /Range [0 1] ")
+    o[6] = flujo(b"{pop}", b"/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1] ")
+    return ensamblar(o, 1)
+
+
+def icc_repetido(n=200000):
+    """PDF válido: un perfil ICC de 4 MB, bueno, y doscientos mil `cs` seguidos que lo eligen. `icc_alterno` va con dos perfiles
+    que no valen; aquí basta con no volver a leer el mismo (Solstice)."""
+    xyz = lambda *v: b"XYZ \0\0\0\0" + b"".join(struct.pack(">i", round(x * 65536)) for x in v)
+    marcas = [(b"rXYZ", xyz(.5151, .2412, -.0011)), (b"gXYZ", xyz(.2919, .6922, .0419)), (b"bXYZ", xyz(.1572, .0666, .7841)),
+              (b"wtpt", xyz(.9642, 1, .8249))]
+    marcas += [(k, b"curv\0\0\0\0" + struct.pack(">IH", 1, 563) + b"\0\0") for k in (b"rTRC", b"gTRC", b"bTRC")]
+    marcas.append((b"zzzz", b"text" + b"\0" * (4 * 1024 * 1024 - 2000)))
+    tabla, datos = b"", b""
+    for k, v in marcas:
+        tabla += k + struct.pack(">II", 132 + 12 * len(marcas) + len(datos), len(v))
+        datos += v
+    icc = (struct.pack(">I", 132 + len(tabla) + len(datos)) + b"\0\0\0\0\x02\x10\0\0mntrRGB XYZ " + b"\0" * 12 + b"acsp" + b"\0" * 28
+           + struct.pack(">iii", 63190, 65536, 54061) + b"\0" * 48 + struct.pack(">I", len(marcas)) + tabla + datos)
+    o = pagina_simple(b"", recursos=b"/ColorSpace << /C 5 0 R >>")
+    o[4] = flujo_flate(zlib.compress(b"0 0 1 rg 50 50 150 150 re f " + b"/C cs " * n, 9))
+    o[5] = b"[/ICCBased 6 0 R]"
+    o[6] = flujo_flate(zlib.compress(icc, 9), b"/N 3 /Alternate /DeviceRGB ")
+    return ensamblar(o, 1)
+
+
+def _en_objstm(dic, datos, num=2):
+    """Una página cuyo objeto `num` está en un object stream con ese diccionario y esos datos, ya filtrados."""
+    o = pagina_simple(b"0 0 1 rg 50 50 400 400 re f")
+    o[3] = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 500] /Resources 5 0 R /Contents 4 0 R >>"
+    o[5] = b"<< >>"
+    del o[num]
+    o[10] = flujo(datos, b"/Type /ObjStm /N 1 /First 4 " + dic + b" ")
+    out, off = bytearray(HEADER), {}
+    for n in sorted(o):
+        off[n] = len(out)
+        out += b"%d 0 obj\n%s\nendobj\n" % (n, o[n])
+    x = off[11] = len(out)
+    ent = b"".join(struct.pack(">BIH", 2, 10, 0) if n == num else struct.pack(">BIH", 1, off[n], 0) if n in off else b"\0" * 7
+                   for n in range(12))
+    out += b"11 0 obj\n%s\nendobj\nstartxref\n%d\n%%%%EOF\n" % (flujo(ent, b"/Type /XRef /Size 12 /W [1 4 2] /Root 1 0 R "), x)
+    return bytes(out)
+
+
+def runlength_cuatro():
+    """Un object stream con cuatro RunLengthDecode seguidos: 4 KB que se inflan por 64 en cada paso, hasta 69 GB
+    (lectorJavaPhpero)."""
+    return _en_objstm(b"/Filter [" + b"/RunLengthDecode " * 4 + b"]", b"\x81" * 4096)
+
+
+def objstm_predictor():
+    """Un object stream con filas de 2^24 columnas y 32 componentes para el predictor, y nueve bytes de datos
+    (lectorJavaPhpero). `predictor_columnas` lo hace en una imagen."""
+    return _en_objstm(b"/Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 16777216 /Colors 32 /BitsPerComponent 8 >>",
+                      zlib.compress(b"\0" + b"2 0 << >>"))
+
+
+def diccionario_hondo(n=30000000):
+    """Treinta millones de `<<` anidados en un object stream de 58 KB: `lista_honda`, con diccionarios y sin cerrar
+    (lectorJavaPhpero)."""
+    return _en_objstm(b"/Filter /FlateDecode", zlib.compress(b"5 0 " + b"<<" * n, 9), num=5)
+
+
+def ccitt_filas():
+    """Un fax de 2^20 columnas y 2^28 filas con tres bytes de datos: quien rellena las filas que faltan no acaba
+    (lectorJavaPhpero)."""
+    o = pagina_simple(b"q 400 0 0 400 50 50 cm /I Do Q", recursos=b"/XObject << /I 5 0 R >>")
+    o[5] = flujo(b"\x00\x10\x01", b"/Type /XObject /Subtype /Image /Width 1048576 /Height 268435456 /BitsPerComponent 1 /ColorSpace "
+                 b"/DeviceGray /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 1048576 >> ")
+    return ensamblar(o, 1)
+
+
+def jbig2_exporta_nada():
+    """Un diccionario JBIG2 de un símbolo cuyas tandas de exportación son todas de largo cero: la cuenta no avanza nunca
+    (lectorJavaPhpero, kret)."""
+    pagina = _segmento(0, 48, struct.pack(">IIIIBH", 64, 64, 0, 0, 0, 0))
+    dicc = b"\0\0" + _AT + struct.pack(">II", 1, 1) + bytes.fromhex("94a8ba7fff7fffac")
+    return _con_jbig2(pagina + _segmento(1, 0, dicc), 64, 64)
+
+
+def jbig2_region_lejos():
+    """Una región JBIG2 colocada en x = 2^31 - 8: al sumarle el ancho, desborda y parece que cae dentro (kret, bp_jbig2.c)."""
+    pagina = _segmento(0, 48, struct.pack(">IIIIBH", 64, 64, 0, 0, 0, 0))
+    region = struct.pack(">IIIIB", 16, 1, 0x7FFFFFF8, 0, 4) + b"\0" + _AT + b"\x12\x34\x56\x78"
+    return _con_jbig2(pagina + _segmento(1, 38, region), 64, 64)
+
+
+def type1_subrs():
+    """Una fuente Type 1 con nueve subrutinas en cadena, cada una diez veces la siguiente: 10^9 llamadas (kret). `subrs_ramas` lo
+    hace en CFF."""
+    def cifra(d, r):
+        out = bytearray()
+        for b in d:
+            out.append(b ^ (r >> 8))
+            r = ((out[-1] + r) * 52845 + 22719) & 0xFFFF
+        return bytes(out)
+    num = lambda v: bytes([v + 139])
+    cs = lambda c: cifra(b"\0" * 4 + c, 4330)
+    pon = lambda cab, c, fin: cab + b" %d RD " % len(c) + c + fin
+    subrs = b"".join(pon(b"dup %d" % i, cs((num(i + 1) + b"\x0a") * 10 + b"\x0b" if i < 8 else num(1) + num(1) + b"\x05\x0b"), b" NP\n")
+                     for i in range(9))
+    hsbw = num(0) + num(100) + b"\x0d"
+    privada = (b"dup /Private 8 dict dup begin /RD {string currentfile exch readstring pop} executeonly def /ND {def} def /NP {put} def "
+               b"/lenIV 4 def /BlueValues [] def /Subrs 9 array\n" + subrs + b"ND\n2 index /CharStrings 2 dict dup begin\n"
+               + pon(b"/.notdef", cs(hsbw + b"\x0e"), b" ND\n") + pon(b"/A", cs(hsbw + (num(0) + b"\x0a") * 10 + b"\x0e"), b" ND\n")
+               + b"end end readonly put put dup /FontName get exch definefont pop mark currentfile closefile\n")
+    clara = (b"%!PS-AdobeFont-1.0: X\n11 dict begin /FontName /X def /PaintType 0 def /FontType 1 def /FontMatrix [0.001 0 0 0.001 0 0] "
+             b"readonly def /Encoding 256 array 0 1 255 {1 index exch /.notdef put} for dup 65 /A put readonly def /FontBBox "
+             b"{0 0 1000 1000} readonly def currentdict end currentfile eexec\n")
+    cifrada, cola = cifra(b"abcd" + privada, 55665), b"\n" + (b"0" * 64 + b"\n") * 8 + b"cleartomark\n"
+    o = pagina_simple(b"BT /F1 24 Tf 80 420 Td (A) Tj ET", recursos=b"/Font << /F1 5 0 R >>")
+    o[5] = b"<< /Type /Font /Subtype /Type1 /BaseFont /X /FirstChar 65 /LastChar 65 /Widths [600] /FontDescriptor 6 0 R >>"
+    o[6] = (b"<< /Type /FontDescriptor /FontName /X /Flags 4 /FontBBox [0 0 1000 1000] /ItalicAngle 0 /Ascent 800 /Descent 0 "
+            b"/CapHeight 700 /StemV 80 /FontFile 7 0 R >>")
+    o[7] = flujo(clara + cifrada + cola, b"/Length1 %d /Length2 %d /Length3 %d " % (len(clara), len(cifrada), len(cola)))
+    return ensamblar(o, 1)
+
+
+def tt_prep_bucle():
+    """Una fuente TrueType cuyo programa `prep` salta siempre hacia atrás, con instrucciones que recorren una zona vacía: quien
+    cuenta las instrucciones y no lo que hace cada una no acaba (goPDF 0.1.7)."""
+    ttf = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fuentes", "NotoSans-Regular.ttf"), "rb").read()
+    t = {}
+    for k in range(struct.unpack(">H", ttf[4:6])[0]):
+        nombre, _, pos, largo = struct.unpack(">4sIII", ttf[12 + 16 * k:28 + 16 * k])
+        t[nombre] = ttf[pos:pos + largo]
+    for nombre in (b"GSUB", b"GPOS", b"GDEF", b"cvt ", b"gasp"):
+        t.pop(nombre, None)
+    t[b"fpgm"], t[b"prep"] = b"\x2d" * 16384, bytes.fromhex("B00013B9FFFA0000371C")
+    cab, datos = struct.pack(">IHHHH", 0x10000, len(t), 128, 3, 16 * len(t) - 128), b""
+    for nombre in sorted(t):
+        cab += struct.pack(">4sIII", nombre, 0, 12 + 16 * len(t) + len(datos), len(t[nombre]))
+        datos += t[nombre] + b"\0" * (-len(t[nombre]) % 4)
+    o = pagina_simple(b"0 0 1 rg 20 20 60 60 re f BT /F 48 Tf 50 250 Td (Hola) Tj ET", recursos=b"/Font << /F 5 0 R >>")
+    o[5] = (b"<< /Type /Font /Subtype /TrueType /BaseFont /Noto /FirstChar 32 /LastChar 126 /Widths [" + b"600 " * 95
+            + b"] /Encoding /WinAnsiEncoding /FontDescriptor 6 0 R >>")
+    o[6] = (b"<< /Type /FontDescriptor /FontName /Noto /Flags 32 /FontBBox [0 -200 1000 900] /ItalicAngle 0 /Ascent 900 "
+            b"/Descent -200 /CapHeight 700 /StemV 80 /FontFile2 7 0 R >>")
+    o[7] = flujo_flate(zlib.compress(cab + datos, 9), b"/Length1 %d " % len(cab + datos))
+    return ensamblar(o, 1)
+
+
+def un_bloque(mb=24):
+    """`bomba_flate` en un solo bloque Deflate: 24 MB que se inflan a 25 GB. Quien solo mira el tope entre bloque y bloque no lo ve
+    nunca (goPDF 0.1.7, Teseo en Blood)."""
+    bits = []
+    pon = lambda v, n: bits.extend(v >> i & 1 for i in range(n))                    # los campos, de menor a mayor
+    cod = lambda v, n: bits.extend(v >> i & 1 for i in reversed(range(n)))          # los códigos, al revés
+    for v, n in ((1, 1), (2, 2), (286 - 257, 5), (2 - 1, 5), (18 - 4, 4)):
+        pon(v, n)
+    for k in (16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1):
+        pon(2 if k in (18, 1, 2, 0) else 0, 3)
+    largo = lambda k: cod({0: 0, 1: 1, 2: 2, 18: 3}[k], 2)
+    ceros = lambda n: (largo(18), pon(n - 11, 7))
+    largo(2)                    # el literal 0, con dos bits
+    ceros(138)
+    ceros(117)
+    largo(2)                    # el fin de bloque, con dos
+    ceros(28)
+    for _ in range(3):          # la copia de 258 y las dos distancias, con uno
+        largo(1)
+    cod(2, 2)                   # un cero, y desde ahí copias de 258 a distancia uno: cada par de bits a cero, una
+    while len(bits) % 8:
+        bits += [0, 0]
+    z = bytes(sum(b << i for i, b in enumerate(bits[k:k + 8])) for k in range(0, len(bits), 8))
+    o = pagina_simple(b"0 0 1 rg 20 20 60 60 re f q 400 0 0 400 50 50 cm /I Do Q", recursos=b"/XObject << /I 5 0 R >>")
+    o[5] = flujo(b"\x78\x9c" + z + b"\0" * (mb << 20) + b"\x03\0\0\0\0", b"/Type /XObject /Subtype /Image /Width 8 /Height 8 "
+                 b"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode ")
+    return ensamblar(o, 1)
+
+
+def tinta_dominio():
+    """Una imagen de dos tintas cuya función de tinte dice tener tres entradas: quien reparte los píxeles según lo que dice la
+    función, y no el espacio de color, se sale (goPDF 0.1.7)."""
+    o = pagina_simple(b"0 0 1 rg 20 20 60 60 re f q 400 0 0 400 50 50 cm /I Do Q", recursos=b"/XObject << /I 5 0 R >>")
+    o[5] = flujo(zlib.compress(bytes(range(256)) * 2048), b"/Type /XObject /Subtype /Image /Width 512 /Height 512 /BitsPerComponent 8 "
+                 b"/Filter /FlateDecode /ColorSpace [/DeviceN [/A /B] /DeviceRGB 6 0 R] ")
+    o[6] = flujo(b"{2 copy pop}", b"/FunctionType 4 /Domain [0 1 0 1 0 1] /Range [0 1 0 1 0 1] ")
+    return ensamblar(o, 1)
+
+
+def recortes_disjuntos():
+    """PDF válido: dos recortes redondos que no se tocan, uno detrás de otro. No queda nada que pintar, y las filas que tienen
+    en común son menos que ninguna (Solstice 0.3.0, raster.rs)."""
+    def circulo(x, y, r):
+        k = 0.5523 * r
+        p = [(x + r, y), (x + r, y + k), (x + k, y + r), (x, y + r), (x - k, y + r), (x - r, y + k), (x - r, y),
+             (x - r, y - k), (x - k, y - r), (x, y - r), (x + k, y - r), (x + r, y - k), (x + r, y)]
+        par = lambda a: b"%.3f %.3f " % a
+        return par(p[0]) + b"m " + b"".join(b"".join(map(par, p[i:i + 3])) + b"c " for i in (1, 4, 7, 10)) + b"h W n "
+    return ensamblar(pagina_simple(b"0 0 1 rg 20 20 60 60 re f q " + circulo(250, 100, 60) + circulo(250, 400, 60)
+                                   + b"1 0 0 rg 0 0 500 500 re f Q 0 1 0 rg 420 420 60 60 re f"), 1)
+
+
 CASOS = {
     "arbol_ciclo":        ("estructura",   "El árbol de páginas se contiene a sí mismo (ciclo en /Kids).", arbol_ciclo),
     "arbol_hondo":        ("estructura",   "Árbol de páginas degenerado de 50.000 niveles (desborde de pila).", arbol_hondo),
@@ -1832,6 +2054,21 @@ CASOS = {
     "color_largo": ("interprete", "PDF válido: un color con 8 MB de blancos y 4.096 `q` (32 GB si se copia en cada uno; reader-core).", color_largo),
     "guiones_mosaico": ("interprete", "PDF válido: guiones que acaban a mil millones de puntos, dentro de un mosaico (guiones sin recortar; reader-core).", guiones_mosaico),
     "marcas_abiertas": ("interprete", "PDF válido: tres millones de marcas de contenido abiertas a la vez (tiempo cuadrático; reader-core).", marcas_abiertas),
+    "jpx_niveles": ("imagen", "JPEG 2000 con cinco niveles en dos componentes y ninguno en la primera (Anacleto).", jpx_niveles),
+    "bbox_nombre": ("interprete", "Un Form con una /BBox larguísima que acaba en un nombre, usado cien mil veces (memoria sin tope; KriptaPDF).", bbox_nombre),
+    "funciones_rangos": ("interprete", "Un degradado con tres funciones que no dan el mismo número de salidas (escritura fuera de la reserva; Fiuu-Boom).", funciones_rangos),
+    "icc_repetido": ("interprete", "PDF válido: un perfil ICC de 4 MB elegido doscientas mil veces seguidas (Solstice).", icc_repetido),
+    "runlength_cuatro": ("descompresion", "Object stream con cuatro RunLength seguidos: 4 KB que se inflan a 69 GB (lectorJavaPhpero).", runlength_cuatro),
+    "objstm_predictor": ("descompresion", "Object stream con un predictor de 2^24 columnas y nueve bytes de datos (lectorJavaPhpero).", objstm_predictor),
+    "diccionario_hondo": ("estructura", "Treinta millones de diccionarios anidados en 58 KB (desborde de pila; lectorJavaPhpero).", diccionario_hondo),
+    "ccitt_filas": ("imagen", "Fax de 2^20 columnas y 2^28 filas con tres bytes de datos (lectorJavaPhpero).", ccitt_filas),
+    "jbig2_exporta_nada": ("imagen", "JBIG2 cuyas tandas de símbolos exportados son todas de largo cero (bucle sin fin; lectorJavaPhpero, kret).", jbig2_exporta_nada),
+    "jbig2_region_lejos": ("imagen", "Región JBIG2 colocada en x = 2^31 - 8 (entero que desborda; kret).", jbig2_region_lejos),
+    "type1_subrs": ("fuente", "Fuente Type 1 con nueve subrutinas en cadena, cada una diez veces la siguiente (10^9 llamadas; kret).", type1_subrs),
+    "tt_prep_bucle": ("fuente", "Fuente TrueType cuyo programa salta siempre hacia atrás (bucle casi sin fin; goPDF).", tt_prep_bucle),
+    "un_bloque": ("descompresion", "Un solo bloque Deflate de 24 MB que se infla a 25 GB (goPDF, Teseo).", un_bloque),
+    "tinta_dominio": ("imagen", "Imagen de dos tintas con una función de tres entradas (goPDF).", tinta_dominio),
+    "recortes_disjuntos": ("interprete", "PDF válido: dos recortes redondos que no se tocan (Solstice).", recortes_disjuntos),
 }
 
 

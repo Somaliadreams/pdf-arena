@@ -440,6 +440,16 @@ Salen de revisar H1st0ry 0.1.5, KriptaPDF «The Two Towers» y reader-core 0.5.1
 Quedan 813 páginas. Los resultados guardados se corrigieron quitándoles esas dos a cada lector que las tenía juzgadas, y volver a medir ZigZagPdf y goPDF da lo mismo.
 - **`issue22487`, fuera** (24-12-2026; lo avisó el autor de reader-core en el PR n.º 90): su contenido va en `/BrotliDecode`, que no está en ISO 32000. Los cuatro jueces la dejan en blanco, así que suspendía quien la dibuja (Teseo y reader-core 0.4.0). Quedan 812.
 
+### Una hoja en blanco aprobaba 269 páginas (26-12-2026)
+
+Al revisar el n.º 117 salió que dejar la hoja en blanco aprobaba 269 de las 812 páginas de pdf.js (solo 39 están vacías de verdad): muchas son una «A» o un renglón en una página entera, y eso cabe en el 1 % de bloques que se perdona.
+
+- **El criterio nuevo** (`tinta`, en `reales.py`): además del 1 %, lo que cambia no puede pasar del 60 % de lo pintado sobre el fondo, con los bloques suavizados de 3 en 3. Entre dos jueces que ya coincidían, la mitad de las veces es un 7 %, y en el 95 %, menos del 43 %. El mismo criterio decide si los jueces coinciden: siete páginas dejan de juzgarse, todas de rayas finísimas o con algún juez en blanco.
+- **Miradas a ojo** las 31 en las que suspendía alguno de los 18 mejores. En casi todas dejaban en blanco un rótulo, un recuadro o una letra. Diez van a `EXCLUIDOS`: tres campos de formulario sin `/AP`, una de líneas finas, una de color con perfil ICC, una nota con NoZoom, dos con el glifo 1 de una fuente sin incrustar, un PDF roto por fuzzing y una con un cmap de formato 12 que los cuatro jueces dejan en blanco. Quedan 795 (de los resultados sale también `issue22487`, que ya estaba excluida y se seguía contando).
+- **Lo que cambia**: Thorpedf pasa de 204 a 34 páginas, ASSCII de 222 a 74, GoodhartPDF de 470 a 340 y BloodPDF de 399 a 306. De los 18, el que más falla tiene 19 mal; ninguno de los que lo tenían todo bien lo conserva, salvo Sangría y Legio.
+- **En internet casi no cambia nada**: una hoja lisa aprobaba 50 de 2.432, 16 de ellas vacías. Salen tres páginas y quedan 2.429.
+- **Sin volver a medir**: `reales.py rejuzgar` usa los dibujos guardados (con el criterio de antes da exactamente las cifras de antes), e `internet.py rejuzgar` vuelve a dibujar con los mismos programas y conserva los tiempos.
+
 ## Figuras al azar en el ovillo (24-12-2026)
 
 El usuario lo pidió al revisar BloodPDF (PR n.º 79): si un lector solo entiende triángulos y cuadriláteros cuando el path pasa de 200.000 segmentos, que el ovillo lleve otras figuras, hechas al azar.
@@ -550,3 +560,18 @@ Idea del usuario: una sección que enseñe quién hereda de quién. Cada parente
 - **Lo que salió al comprobarlo**: Cota PDF usa `hayro-jpeg2000`, y Centollo, que cambió Hayro por un motor propio en la 1.0.0, conserva sus decodificadores CCITT, JBIG2 y JPEG 2000. El JBIG2 de pdf.js 6 es el de PDFium compilado a WebAssembly.
 - **Fuera, a propósito**: lo que se parece sin que el autor lo cite (está en `LECTORES.md`), porque un dibujo en la web suena a acusación y varias notas son de versiones antiguas; y fuentes, tablas e ideas (las tipografías de Foxit de PDFium las llevan cinco lectores).
 - El grupo del final se llama «Sin parentesco declarado», no «originales»: no se ha comparado a todos con todos.
+
+## Tres fallos de las figuras y quince casos hostiles (26-12-2026)
+
+Los tres primeros los avisó el equipo de KriptaPDF (issues n.º 104, 105 y 106), con su causa y un arreglo; se reprodujeron con el código de antes.
+
+- **Una figura suelta que no era la de la respuesta** (n.º 104): al escribir el PDF hay más nombres de recursos usados que al calcular la respuesta. Si el sorteado estaba cogido se sorteaba otro con el mismo azar, y desde ahí las dos figuras eran distintas. Ahora los de repuesto salen de otro azar (`_Escena.nombre`). Pasaba en unas 3 de cada 1.700 semillas, según el issue.
+- **`generar.py` se caía** con la semilla 345484277 (n.º 105): el redondeo dejaba un guion de largo cero en `partir_guiones`.
+- **La unión redonda pintaba el círculo entero** (n.º 106), y la norma (tabla 55) pide solo la porción de fuera. Se nota si un guion acaba junto a la esquina con remate recto. En el ejemplo del issue, la superficie pasa de 5.028,9 a 4.794,0; a mano, 4.794,2.
+- **No hubo que repetir ninguna ronda**: en las doce semillas con figuras sueltas, lo que se escribe es idéntico y la respuesta de la página se mueve menos de 0,006 niveles. En Páginas corrientes, con la semilla 590369198, 319 PDFs salen iguales (la respuesta, a 0,14 niveles como mucho) y el `p136` se sortea otra vez: quien la regenere con el código nuevo tendrá otra página ahí.
+
+**Quince casos hostiles más** (142 en total), casi todos de fallos vistos al revisar los PRs n.º 103 a 117: `jpx_niveles`, `bbox_nombre`, `funciones_rangos`, `icc_repetido`, `runlength_cuatro`, `objstm_predictor`, `diccionario_hondo`, `ccitt_filas`, `jbig2_exporta_nada`, `jbig2_region_lejos`, `type1_subrs`, `tt_prep_bucle`, `un_bloque`, `tinta_dominio` y `recortes_disjuntos`.
+
+- **Medidos en los 43 lectores** (semilla 590369198): 16 aguantan los quince. Los que más tumban son `jbig2_exporta_nada` (diez, entre ellos PDFium, pdf.js, PDFKit y Poppler) y `un_bloque` (nueve, entre ellos Teseo, goPDF y reader-core). `funciones_rangos` solo lo ve ASan (Fiuu-Boom), y `tinta_dominio` y `recortes_disjuntos` acaban en error limpio.
+- **La clasificación apenas se mueve** con las dos cosas (criterio y casos): Teseo pasa de 98,6 a 98,5 y goPDF, de 97,8 a 97,3; Quijote adelanta a lectorJavaPhpero, y ASSCII, a Thorpedf (de 1,5 a 0,5), que queda último.
+- **El rejuicio no se hace con el Mac cargado**: Parrocha, Sangría, ONLYOFFICE y COBOL PDF dejaron cosas sin pintar, o no llegaron a tiempo, con otra tarea en marcha. `internet.py rejuzgar` solo quita ya lo que falla por el criterio, y avisa de lo demás.

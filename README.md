@@ -234,7 +234,7 @@ python3 medir/paginas_corrientes.py tabla     # resumen en texto, por elementos
 
 Los monstruos, la conformidad y los PDFs hostiles los escribimos nosotros, y un motor puede acabar sabiéndose nuestro examen de memoria. Así que hay otro examen que no hemos escrito: los PDFs de las pruebas de [pdf.js](https://github.com/mozilla/pdf.js), en su mayoría de informes de fallos de gente que solo quería abrir un documento. `medir/reales.py` se los baja (a `out/reales/`, fuera de git, de un commit fijo), dibuja la primera página de cada uno y mira si sale lo que tiene que salir.
 
-Aquí la respuesta no se puede calcular, así que hacen de jueces cuatro lectores maduros: MuPDF, PDFium, Poppler y PDFKit. Una página solo se juzga si al menos tres coinciden, y a cada juez, y a los motores hechos con su código, los juzgan los otros tres. El suavizado y las letras corridas un píxel no cuentan, y la velocidad tampoco.
+Aquí la respuesta no se puede calcular, así que hacen de jueces cuatro lectores maduros: MuPDF, PDFium, Poppler y PDFKit. Una página solo se juzga si al menos tres coinciden, y a cada juez, y a los motores hechos con su código, los juzgan los otros tres. El suavizado y las letras corridas un píxel no cuentan, y la velocidad tampoco. Dejar en blanco una hoja casi vacía sí cuenta: además de parecerse en el 99 % de los bloques, hay que pintar la mayor parte de lo que pintan ellos.
 
 ```sh
 python3 medir/reales.py consenso              # baja el corpus y lo dibuja con los cuatro jueces

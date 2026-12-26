@@ -6,6 +6,6 @@
   "repo": "https://github.com/kudedev/centollo-pdf",
   "comando": "estandar",
   "parientes": [
-    {"de": "hayro", "tipo": "piezas", "que": "los decodificadores CCITT, JBIG2 y JPEG 2000; hasta la 1.0 era también su motor", "prueba": "https://github.com/kudedev/centollo-pdf/blob/05a974f996f4118effc9bb7609dd68e93c8d43fa/Cargo.toml"}
+    {"de": "hayro", "tipo": "piezas", "que": "los decodificadores CCITT, JBIG2 y JPEG 2000; hasta la 1.0 era también su motor", "prueba": "https://github.com/kudedev/centollo-pdf/blob/612d7f6015bae83fc474685efe32c67f6c781170/Cargo.toml"}
   ]
 }

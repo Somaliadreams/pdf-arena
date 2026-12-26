@@ -338,8 +338,8 @@ window.ARENA_INTERACTIVIDAD = {
   },
   {
    "id": "pelicanopdf",
-   "nombre": "PelicanoPDF 0.1.0",
-   "nota": "deriva de H1st0ry, en Rust; imágenes por filas",
+   "nombre": "PelicanoPDF 0.2.0",
+   "nota": "deriva de H1st0ry, en Rust; imágenes por filas y texto por trozos",
    "autor": "byneur",
    "emoji": null
   },
@@ -2349,20 +2349,20 @@ window.ARENA_INTERACTIVIDAD = {
    "dibujo": {}
   },
   "pelicanopdf": {
-   "inter": 0.865,
+   "inter": 0.9176,
    "ms": {
-    "pasar": 3.96,
-    "abrir": 6.68,
-    "ampliar": 9.76,
-    "scroll": 2.08,
-    "salto": 2.25,
-    "zoom": 5.77,
-    "gigante": 261.41
+    "pasar": 3.41,
+    "abrir": 5.01,
+    "ampliar": 9.97,
+    "scroll": 2.09,
+    "salto": 2.44,
+    "zoom": 6.67,
+    "gigante": 326.0
    },
    "p90": {
-    "pasar": 12.52,
-    "abrir": 24.15,
-    "ampliar": 29.03
+    "pasar": 9.43,
+    "abrir": 16.5,
+    "ampliar": 23.29
    },
    "malas": {
     "pasar": [
@@ -2374,21 +2374,21 @@ window.ARENA_INTERACTIVIDAD = {
      57
     ],
     "ampliar": [
-     1,
+     0,
      60
     ]
    },
    "notas": {
-    "pasar": 0.8842,
-    "abrir": 0.8268,
-    "ampliar": 0.7519,
-    "scroll": 0.9878,
+    "pasar": 0.9237,
+    "abrir": 0.9174,
+    "ampliar": 0.8382,
+    "scroll": 0.9863,
     "salto": 1.0,
     "zoom": 1.0,
-    "gigante": 1.0
+    "gigante": 0.9788
    },
-   "abrir": 0.67,
-   "zoom1000": 2.22,
+   "abrir": 0.72,
+   "zoom1000": 2.38,
    "estados": {
     "scroll": "ok",
     "zoom": "ok",
